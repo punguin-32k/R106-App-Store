@@ -1,8 +1,36 @@
 {
   "schema": 1,
-  "generated": "2026-12-13T07:42:07Z",
-  "count": 1,
+  "generated": "2026-12-13T07:49:28Z",
+  "count": 3,
   "packages": [
+    {
+      "id": "addondemo",
+      "name": "演示插件",
+      "summary": "演示用",
+      "category": "demo",
+      "arch": "any",
+      "latest": "1.0.0",
+      "updated": "2026-12-13",
+      "size": 407,
+      "path": "packages/addondemo/addondemo-1.0.0.zip",
+      "requires": [
+        "libdemo"
+      ],
+      "versions": 1
+    },
+    {
+      "id": "libdemo",
+      "name": "演示依赖库",
+      "summary": "演示用",
+      "category": "demo",
+      "arch": "any",
+      "latest": "1.0.0",
+      "updated": "2026-12-13",
+      "size": 384,
+      "path": "packages/libdemo/libdemo-1.0.0.zip",
+      "requires": [],
+      "versions": 1
+    },
     {
       "id": "netacc",
       "name": "网络加速",

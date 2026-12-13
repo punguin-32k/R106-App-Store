@@ -1,7 +1,8 @@
 /* 软件包管理 —— 固件页面（不属于商店仓库）
  *
- * 数据来自 ctl 的 /do/pkg（转调 r106-pkg status）
- * 安装/更新索引走后台，本页轮询状态直到有变化。
+ * 数据源：ctl 的 /do/pkg（转调 r106-pkg status）
+ * 功能：分组 tab（全部/已安装/可升级/可安装）、依赖展示、安装/卸载/升级、
+ *      更新索引、软件源设置弹窗
  */
 (function () {
   "use strict";
@@ -10,14 +11,26 @@
   var busy = false;
   var pollTimer = null;
   var lastSig = "";
+  var curTab = "all";
+  var rows = [];
 
+  var $ = window.$;
   var el = {
     body: document.getElementById("pkBody"),
     space: document.getElementById("pkSpace"),
     idx: document.getElementById("pkIdx"),
     log: document.getElementById("pkLog"),
+    tabs: document.getElementById("pkTabs"),
     refresh: document.getElementById("pkRefresh"),
-    updateIdx: document.getElementById("pkUpdateIdx")
+    updateIdx: document.getElementById("pkUpdateIdx"),
+    settings: document.getElementById("pkSettings"),
+    mask: document.getElementById("pkMask"),
+    cfgRepo: document.getElementById("cfgRepo"),
+    cfgBackup: document.getElementById("cfgBackup"),
+    cfgArch: document.getElementById("cfgArch"),
+    cfgPaths: document.getElementById("cfgPaths"),
+    cfgSave: document.getElementById("cfgSave"),
+    cfgCancel: document.getElementById("cfgCancel")
   };
   if (!el.body) { return; }
 
@@ -61,36 +74,62 @@
     });
   }
 
-  /* 剩余空间：/mnt/data（包和状态都在这） */
+  /* ---------- 剩余空间 ---------- */
   function loadSpace() {
-    $.ajax({
-      url: "/do/sysinfo", type: "GET", dataType: "text", timeout: 8000, cache: false,
-      success: function (txt) {
-        var o = null;
-        try { o = JSON.parse(txt); } catch (e) { o = null; }
-        if (!o || !o.disk) { return; }
-        el.space.innerHTML = "剩余空间 <b>" + bytes(o.disk.free) + "</b> / " + bytes(o.disk.total);
-        if (o.disk.free < 8 * 1048576) {
-          el.space.innerHTML += ' <span class="pk-warn">（偏少，装大包可能失败）</span>';
-        }
+    api("/do/sysinfo").then(function (o) {
+      if (!o || !o.disk) { return; }
+      el.space.innerHTML = "剩余空间 <b>" + bytes(o.disk.free) + "</b> / " + bytes(o.disk.total);
+      if (o.disk.free < 8 * 1048576) {
+        el.space.innerHTML += ' <span class="pk-warn">（偏少，装大包可能失败）</span>';
       }
     });
   }
 
-  function render(o) {
-    var rows = o.packages || [];
-    if (!rows.length) {
-      el.body.innerHTML = '<tr><td colspan="6" class="pk-empty">' +
-        "还没有可安装的包，先点「更新索引」</td></tr>";
+  /* ---------- 分组 ---------- */
+  function inTab(p, tab) {
+    var inst = !!p.installed;
+    if (tab === "installed") { return inst; }
+    if (tab === "upgrade") { return inst && Number(p.update) === 1; }
+    if (tab === "available") { return !inst; }
+    return true;
+  }
+
+  function updateCounts() {
+    var n = { all: rows.length, installed: 0, upgrade: 0, available: 0 };
+    rows.forEach(function (p) {
+      if (p.installed) { n.installed++; } else { n.available++; }
+      if (p.installed && Number(p.update) === 1) { n.upgrade++; }
+    });
+    el.tabs.querySelectorAll(".pk-tab").forEach(function (t) {
+      var id = t.getAttribute("data-tab");
+      var s = t.querySelector(".n");
+      if (s) { s.textContent = n[id] || 0; }
+    });
+  }
+
+  function render() {
+    var list = rows.filter(function (p) { return inTab(p, curTab); });
+    if (!list.length) {
+      var tip = {
+        all: "还没有可安装的包，先点「更新索引」",
+        installed: "还没有安装任何包",
+        upgrade: "没有可升级的包",
+        available: "没有可安装的包"
+      }[curTab] || "没有内容";
+      el.body.innerHTML = '<tr><td colspan="6" class="pk-empty">' + tip + "</td></tr>";
       return;
     }
-    el.body.innerHTML = rows.map(function (p) {
+
+    el.body.innerHTML = list.map(function (p) {
       var inst = p.installed || "";
       var hasUp = Number(p.update) === 1;
       var tag = inst
         ? '<span class="pk-tag on">已安装 ' + h(inst) + "</span>" +
-          (hasUp ? '<span class="pk-tag up">可升级</span>' : "")
+          (hasUp ? '<span class="pk-tag up" style="margin-left:4px">可升级</span>' : "")
         : '<span class="pk-tag off">未安装</span>';
+
+      var deps = (p.requires && p.requires.length)
+        ? '<div class="dep">依赖：' + p.requires.map(h).join("、") + "</div>" : "";
 
       var act = [];
       if (inst) {
@@ -103,13 +142,21 @@
       return "<tr>" +
         '<td class="id">' + h(p.id) + "</td>" +
         '<td><div class="name">' + h(p.name || p.id) + "</div>" +
-          '<div class="sum">' + h(p.category || "") + (p.summary ? " · " + h(p.summary) : "") + "</div></td>" +
+          '<div class="sum">' + h(p.category || "") +
+          (p.summary ? " · " + h(p.summary) : "") + "</div>" + deps + "</td>" +
         '<td class="num">' + h(p.latest || "-") + "</td>" +
         '<td class="num">' + bytes(p.size) + "</td>" +
         "<td>" + tag + "</td>" +
         '<td><div class="pk-act">' + act.join("") + "</div></td>" +
         "</tr>";
     }).join("");
+  }
+
+  /* ---------- 拉数据 ---------- */
+  function sigOf(list) {
+    return JSON.stringify((list || []).map(function (p) {
+      return [p.id, p.installed, p.update];
+    }));
   }
 
   function load(quiet) {
@@ -120,13 +167,10 @@
           "读取失败：" + h((o && o.msg) || "未知") + "（r106-pkg 装了吗？）</td></tr>";
         return;
       }
-      var sig = JSON.stringify((o.packages || []).map(function (p) {
-        return [p.id, p.installed, p.update];
-      }));
-      if (sig !== lastSig) { lastSig = sig; render(o); }
-      if (el.idx) {
-        el.idx.textContent = "共 " + (o.count || 0) + " 个包";
-      }
+      rows = o.packages || [];
+      var sig = sigOf(rows);
+      if (sig !== lastSig) { lastSig = sig; updateCounts(); render(); }
+      if (el.idx) { el.idx.textContent = "共 " + (o.count || rows.length) + " 个包"; }
     });
   }
 
@@ -137,77 +181,120 @@
       n++;
       api(API, "GET").then(function (o) {
         if (!o || o.retcode !== 0) { return; }
-        var sig = JSON.stringify((o.packages || []).map(function (p) {
-          return [p.id, p.installed, p.update];
-        }));
+        var list = o.packages || [];
+        var sig = sigOf(list);
         if (sig !== prevSig || n > 60) {
-          clearInterval(pollTimer);
-          pollTimer = null;
-          render(o);
-          lastSig = sig;
+          clearInterval(pollTimer); pollTimer = null;
+          rows = list; lastSig = sig;
+          updateCounts(); render();
           if (done) { done(); }
         }
       });
     }, 2000);
   }
 
-  function curSig() { return lastSig; }
+  /* ---------- 交互 ---------- */
+  el.tabs.addEventListener("click", function (e) {
+    var t = e.target.closest(".pk-tab");
+    if (!t) { return; }
+    curTab = t.getAttribute("data-tab");
+    el.tabs.querySelectorAll(".pk-tab").forEach(function (x) {
+      x.classList.toggle("on", x === t);
+    });
+    render();
+  });
 
   el.body.addEventListener("click", function (e) {
     var b = e.target.closest("button[data-a]");
     if (!b || busy) { return; }
     var id = b.getAttribute("data-id");
     var a = b.getAttribute("data-a");
-    var prev = curSig();
+    var prev = lastSig;
 
     if (a === "remove") {
       if (!window.confirm("卸载 " + id + "？\n订阅等用户数据通常会被保留。")) { return; }
-      busy = true;
-      b.disabled = true;
+      busy = true; b.disabled = true;
       logLine("正在卸载 " + id + " …");
       api(API + "/remove", "POST", { id: id }).then(function (o) {
         busy = false;
         logLine((o && o.out) || "完成");
-        setTimeout(function () { load(true); }, 800);
+        setTimeout(function () { load(true); loadSpace(); }, 800);
       });
       return;
     }
 
     if (a === "install") {
-      busy = true;
-      b.disabled = true;
-      logLine("正在安装 " + id + "，包体大的话要等一会…");
+      busy = true; b.disabled = true;
+      logLine("正在安装 " + id + "（有依赖会先装依赖），包体大的话要等一会…");
       api(API + "/install", "POST", { id: id }).then(function (o) {
         busy = false;
         if (!o || o.retcode !== 0) {
           logLine("启动失败：" + ((o && o.msg) || "未知"));
           return;
         }
-        pollUntilChange(prev, function () { logLine("安装流程已结束"); });
+        pollUntilChange(prev, function () { logLine("安装流程已结束"); loadSpace(); });
       });
     }
   });
 
-  if (el.refresh) {
-    el.refresh.onclick = function () { load(true); loadSpace(); };
-  }
-  if (el.updateIdx) {
-    el.updateIdx.onclick = function () {
-      if (busy) { return; }
-      busy = true;
-      el.updateIdx.disabled = true;
-      logLine("正在刷新索引…");
-      api(API + "/update", "POST", {}).then(function () {
-        setTimeout(function () {
-          busy = false;
-          el.updateIdx.disabled = false;
-          load(true);
-          logLine("索引已刷新");
-        }, 4000);
-      });
-    };
+  el.refresh.onclick = function () { load(true); loadSpace(); };
+
+  el.updateIdx.onclick = function () {
+    if (busy) { return; }
+    busy = true; el.updateIdx.disabled = true;
+    logLine("正在刷新索引…");
+    api(API + "/update", "POST", {}).then(function () {
+      setTimeout(function () {
+        busy = false; el.updateIdx.disabled = false;
+        load(true);
+        logLine("索引已刷新");
+      }, 4000);
+    });
+  };
+
+  /* ---------- 设置弹窗 ---------- */
+  function openSettings() {
+    api(API + "/config", "GET").then(function (o) {
+      if (!o || o.retcode !== 0) { logLine("读取配置失败"); return; }
+      el.cfgRepo.value = o.repo_url || "";
+      el.cfgBackup.value = o.backup_url || "";
+      el.cfgArch.value = o.arch || "";
+      el.cfgPaths.textContent = "状态目录 " + (o.root || "-") + "，安装到 " + (o.dest || "/");
+      el.mask.classList.add("on");
+    });
   }
 
+  function closeSettings() { el.mask.classList.remove("on"); }
+
+  el.settings.onclick = openSettings;
+  el.cfgCancel.onclick = closeSettings;
+  el.mask.addEventListener("click", function (e) {
+    if (e.target === el.mask) { closeSettings(); }
+  });
+
+  el.cfgSave.onclick = function () {
+    var repo = (el.cfgRepo.value || "").trim();
+    if (!repo || repo.indexOf("http") !== 0) {
+      window.alert("软件源必须以 http:// 或 https:// 开头");
+      return;
+    }
+    el.cfgSave.disabled = true;
+    api(API + "/config", "POST", {
+      repo_url: repo,
+      backup_url: (el.cfgBackup.value || "").trim(),
+      arch: (el.cfgArch.value || "").trim()
+    }).then(function (o) {
+      el.cfgSave.disabled = false;
+      if (!o || o.retcode !== 0) {
+        window.alert((o && o.msg) || "保存失败");
+        return;
+      }
+      closeSettings();
+      logLine("软件源已保存，建议点「更新索引」拉一次新索引");
+    });
+  };
+
+  /* ---------- 启动 ---------- */
   function init() {
     if (el.body.getAttribute("data-inited") === "1") { return; }
     el.body.setAttribute("data-inited", "1");

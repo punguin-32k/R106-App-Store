@@ -158,6 +158,10 @@ def main():
     if man.get("description"):
         meta["summary"] = man["description"]
     meta["versions"] = [v for v in meta.get("versions", []) if v.get("ver") != ver]
+    # 依赖写进"版本"一级：客户端在下载之前就要知道要装什么
+    reqs = man.get("requires") or []
+    if isinstance(reqs, str):
+        reqs = [reqs]
     meta["versions"].insert(0, {
         "ver": ver,
         "date": a.date or today(),
@@ -166,6 +170,7 @@ def main():
         "path": rel,
         "notes": a.notes,
         "channel": a.channel,
+        "requires": reqs,
     })
     meta["versions"].sort(key=lambda v: ver_key(v["ver"]), reverse=True)
     meta["latest"] = meta["versions"][0]["ver"]
@@ -187,6 +192,7 @@ def main():
         "updated": meta["updated"],
         "size": size,
         "path": rel,
+        "requires": reqs,
         "versions": len(meta["versions"]),
     })
     idx["packages"] = sorted(rows, key=lambda r: r["id"])

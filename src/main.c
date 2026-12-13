@@ -522,7 +522,60 @@ static jval *pick_version(jval *detail, const char *ver)
     return NULL;
 }
 
-static int do_install(const char *spec, int force, int dry)
+static int do_install(const char *spec, int force, int dry, int depth);
+
+/* 依赖解析：装之前先确保 requires 里的包都装上（最多 8 层，防环） */
+static int ensure_deps(jval *detail, const char *ver, int force, int dry, int depth)
+{
+    (void)force;
+    jval *v = pick_version(detail, ver);
+    jval *req;
+    int rc = 0;
+
+    if (!v || depth > 8) return 0;
+    req = json_get(v, "requires");
+    if (req && req->t == J_ARR) {
+        jval *r;
+        for (r = req->child; r; r = r->next) {
+            const char *dep = (r->t == J_STR) ? r->s : "";
+            char id[64], want[64] = "";
+            char *at;
+            jval *st, *e;
+
+            if (!dep || !dep[0]) continue;
+            snprintf(id, sizeof(id), "%s", dep);
+            at = strrchr(id, '@');
+            if (at) { *at = 0; snprintf(want, sizeof(want), "%s", at + 1); }
+
+            st = load_state();
+            e = state_entry(st, id);
+            if (e) {
+                const char *cur = json_str(e, "ver", "");
+                /* 已装且版本够用就跳过；不够就升级 */
+                if (cur[0] && (!want[0] || ver_cmp(cur, want) >= 0)) {
+                    json_free(st);
+                    continue;
+                }
+            }
+            json_free(st);
+
+            printf("  依赖 %s%s 未安装，先装它\n", id, want[0] ? "@" : "");
+            {
+                char spec2[96];
+                if (want[0]) snprintf(spec2, sizeof(spec2), "%s@%s", id, want);
+                else         snprintf(spec2, sizeof(spec2), "%s", id);
+                rc = do_install(spec2, 0, dry, depth + 1);
+                if (rc != 0) {
+                    ERR("依赖 %s 安装失败", id);
+                    return rc;
+                }
+            }
+        }
+    }
+    return 0;
+}
+
+static int do_install(const char *spec, int force, int dry, int depth)
 {
     char id[64], ver[64] = "", tmp[PATHL];
     char stage[PATHL], zip[PATHL], err[256] = "";
@@ -557,6 +610,12 @@ static int do_install(const char *spec, int force, int dry)
                 json_free(st); goto out_d;
             }
         }
+    }
+
+    /* 先按依赖顺序把依赖装上 */
+    if (ensure_deps(d, json_str(v, "ver", ""), force, dry, depth) != 0) {
+        json_free(st);
+        goto out_d;
     }
 
     printf("安装 %s %s\n", id, json_str(v, "ver", ""));
@@ -824,11 +883,26 @@ static int cmd_status(void)
         jval *e = state_entry(st, id);
         const char *inst = e ? json_str(e, "ver", "") : "";
         int has_update = (e && inst[0] && ver_cmp(json_str(p, "latest", ""), inst) > 0);
-        printf("%s{\"id\":\"%s\",\"name\":\"%s\",\"latest\":\"%s\",\"installed\":\"%s\","
-               "\"update\":%d,\"size\":%.0f,\"category\":\"%s\"}",
-               first ? "" : ",", id, json_str(p, "name", ""),
-               json_str(p, "latest", ""), inst, has_update ? 1 : 0,
-               json_num(p, "size", 0), json_str(p, "category", ""));
+        {
+            /* 依赖列表也带上，页面要显示"依赖：xxx" */
+            char deps[512] = "";
+            jval *rq = json_get(p, "requires");
+            int d1 = 1;
+            if (rq && rq->t == J_ARR) {
+                jval *r;
+                for (r = rq->child; r; r = r->next) {
+                    if (r->t != J_STR || !r->s[0]) continue;
+                    snprintf(deps + strlen(deps), sizeof(deps) - strlen(deps),
+                             "%s\"%s\"", d1 ? "" : ",", r->s);
+                    d1 = 0;
+                }
+            }
+            printf("%s{\"id\":\"%s\",\"name\":\"%s\",\"latest\":\"%s\",\"installed\":\"%s\","
+                   "\"update\":%d,\"size\":%.0f,\"category\":\"%s\",\"requires\":[%s]}",
+                   first ? "" : ",", id, json_str(p, "name", ""),
+                   json_str(p, "latest", ""), inst, has_update ? 1 : 0,
+                   json_num(p, "size", 0), json_str(p, "category", ""), deps);
+        }
         first = 0;
     }
     printf("]}\n");
@@ -978,7 +1052,7 @@ int main(int argc, char **argv)
             if (!strcmp(argv[i], "--force")) force = 1;
             else if (!strcmp(argv[i], "--dry-run")) dry = 1;
         }
-        return do_install(argv[2], force, dry);
+        return do_install(argv[2], force, dry, 0);
     }
     if (!strcmp(cmd, "remove")) {
         if (argc < 3) { ERR("remove 需要包名"); return 1; }
@@ -986,7 +1060,7 @@ int main(int argc, char **argv)
     }
     if (!strcmp(cmd, "upgrade")) {
         if (argc < 3) { ERR("upgrade 需要包名或 --all"); return 1; }
-        return do_install(argv[2], 1, 0);
+        return do_install(argv[2], 1, 0, 0);
     }
 
     usage();
