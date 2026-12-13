@@ -12,10 +12,10 @@
     {
       "ver": "1.0.0",
       "date": "2026-12-13",
-      "size": 7891939,
-      "sha256": "de680364c6326e095281b98f53de6ded5e6c27c9a92c48f82e37bfda92c1d8ad",
+      "size": 6366,
+      "sha256": "7bc1ee1c50f24247dd96c1e110968579e126e223947afc96890e9cf72e9d3e7e",
       "path": "packages/netacc/netacc-1.0.0.zip",
-      "notes": "首个版本：sing-box TCP 分流 + anytls 订阅 + 规则模式",
+      "notes": "首个版本：sing-box TCP 分流 + anytls 订阅（sing-box 由安装脚本从 vendor/ 拉取）",
       "channel": "stable"
     }
   ],

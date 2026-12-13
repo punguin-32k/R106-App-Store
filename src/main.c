@@ -679,11 +679,11 @@ static int do_install(const char *spec, int force, int dry)
         char hook[PATHL];
         join(hook, sizeof(hook), stage, "install.sh");
         if (file_exists(hook)) {
-            char cmd[PATHL * 2];
+            char cmd[1536];
             printf("  执行 install.sh…\n");
             snprintf(cmd, sizeof(cmd),
-                     "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' sh '%s' 2>&1",
-                     id, json_str(v, "ver", ""), C.root, hook);
+                     "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_DEST='%s' sh '%s' 2>&1",
+                     id, json_str(v, "ver", ""), C.root, C.repo, C.dest, hook);
             if (system(cmd) != 0) {
                 ERR("install.sh 返回非 0（继续记录为已安装，请检查日志）");
             }
@@ -719,7 +719,7 @@ static int do_install(const char *spec, int force, int dry)
 
     /* 清理 */
     {
-        char cmd[PATHL * 2];
+        char cmd[1536];
         snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", stage, zip);
         if (system(cmd) != 0) { /* 忽略 */ }
     }
@@ -742,10 +742,10 @@ static int cmd_remove(const char *id)
     /* 安装时把 uninstall.sh 留在了 <root>/<id>/uninstall.sh */
     snprintf(hook, sizeof(hook), "%s/%s/uninstall.sh", C.root, id);
     if (file_exists(hook)) {
-        char cmd[PATHL * 2];
+        char cmd[1536];
         printf("执行 uninstall.sh…\n");
-        snprintf(cmd, sizeof(cmd), "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' sh '%s' 2>&1",
-                 id, json_str(e, "ver", ""), C.root, hook);
+        snprintf(cmd, sizeof(cmd), "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_DEST='%s' sh '%s' 2>&1",
+                 id, json_str(e, "ver", ""), C.root, C.repo, C.dest, hook);
         if (system(cmd) != 0) ERR("uninstall.sh 返回非 0");
     }
 
