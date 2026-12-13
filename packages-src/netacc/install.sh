@@ -3,7 +3,8 @@
 #   PKG_REPO  商店仓库地址（vendor/ 就在它下面）
 #   PKG_DEST  安装根（默认 /）
 set -e
-BASE=/mnt/data/netacc
+# ★ accelctl 的 BASE 是 /mnt/userdata/netacc（不是 /mnt/data/netacc —— 这俩是不同目录！）
+BASE=/mnt/userdata/netacc
 DEST="${PKG_DEST:-/}"
 REPO="${PKG_REPO:-https://raw.githubusercontent.com/punguin-32k/R106-App-Store/main}"
 

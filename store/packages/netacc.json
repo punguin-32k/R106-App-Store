@@ -12,10 +12,10 @@
     {
       "ver": "1.0.0",
       "date": "2026-12-13",
-      "size": 23688,
-      "sha256": "2a30b564d7df63eab0187cf714dc2b0611f7ccebaa2a9f7c8b9f0a365ed87e91",
+      "size": 23735,
+      "sha256": "6f5069738276632211507b613aefe09659e1ff7ec511249f8b0e7f15f463d13b",
       "path": "packages/netacc/netacc-1.0.0.zip",
-      "notes": "页面改名 netacc，与菜单 id 一致（hash 即文件名）",
+      "notes": "install.sh 对齐 accelctl 的 BASE(/mnt/userdata/netacc)",
       "channel": "stable"
     }
   ],
