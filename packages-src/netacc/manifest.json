@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "id": "netacc",
+  "ver": "1.0.0",
+  "name": "网络加速",
+  "arch": "aarch64",
+  "category": "network",
+  "description": "sing-box TCP 分流：国内直连、国外走节点，支持 anytls 订阅",
+  "ui": {
+    "menu": [
+      {
+        "id": "netacc",
+        "group": "app",
+        "label": "网络加速",
+        "label_en": "Network Accel",
+        "icon": "netacc",
+        "page": "netacc.html",
+        "order": 40
+      }
+    ]
+  }
+}
