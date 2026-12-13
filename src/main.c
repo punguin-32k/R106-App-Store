@@ -537,7 +537,7 @@ static int do_install(const char *spec, int force, int dry)
 
     if (!id[0]) { ERR("用法：install <id>[@ver]"); return 1; }
 
-    d = load_detail(id, 1);
+    d = load_detail(id, 0);   /* ★ 装的时候强制拉最新详情：缓存里的 sha256 可能已经过期 */
     if (!d) { ERR("没有这个包：%s", id); return 1; }
 
     v = pick_version(d, ver);

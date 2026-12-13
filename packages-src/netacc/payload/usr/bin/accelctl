@@ -195,7 +195,7 @@ do_start() {
     fi
     if [ -f /var/run/accel.starting ]; then echo '{"retcode":0,"msg":"starting"}'; return 0; fi
     : > /var/run/accel.starting
-    setsid /usr/bin/accelctl.sh _worker < /dev/null > /var/run/accel.worker.log 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    setsid "$0" _worker < /dev/null > /var/run/accel.worker.log 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
     log "start: 已派发后台启动"
     echo '{"retcode":0,"msg":"starting"}'
 }
@@ -219,7 +219,7 @@ do_latstart() {
     [ -s "$CFG" ] || { echo '{"retcode":1,"msg":"no config"}'; return 1; }
     : > "$LATLOCK"
     date +%s > "$LATLAST" 2>/dev/null
-    setsid /usr/bin/accelctl.sh _lat < /dev/null > /dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    setsid "$0" _lat < /dev/null > /dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
     echo '{"retcode":0,"msg":"testing"}'
 }
 
