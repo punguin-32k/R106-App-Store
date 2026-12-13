@@ -12,10 +12,10 @@
     {
       "ver": "1.0.0",
       "date": "2026-12-13",
-      "size": 23735,
-      "sha256": "6f5069738276632211507b613aefe09659e1ff7ec511249f8b0e7f15f463d13b",
+      "size": 24026,
+      "sha256": "8d9c049e1c57ce05d5ff6fe0f1cafd387333cf6632c459e9af55f669e0e0fa7f",
       "path": "packages/netacc/netacc-1.0.0.zip",
-      "notes": "install.sh 对齐 accelctl 的 BASE(/mnt/userdata/netacc)",
+      "notes": "修：init 脚本后台化(不卡启动)、自动测速循环、install.sh 路径对齐",
       "channel": "stable"
     }
   ],

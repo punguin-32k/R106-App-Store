@@ -123,6 +123,7 @@ rules_add() {
         log "start: self_proxy=1 已忽略（R106 只代理 LAN 侧）"
     fi
     log "start: iptables 规则已加 (redir=$PORT_REDIR)"
+    ensure_latloop
 }
 
 rules_del() {
@@ -253,13 +254,30 @@ do_setlat() {
     if [ "$n" -gt 1440 ]; then echo '{"retcode":1,"msg":"interval too large"}'; return 1; fi
     printf '%s' "$n" > "$LATIV"
     log "lat: 自动测速间隔 = $n 分钟"
+    ensure_latloop
     printf '{"retcode":0,"interval":%s}\n' "$n"
+}
+
+LATLP=/var/run/accel.latloop.pid
+
+# 需要自动测速时确保循环在跑（幂等）
+ensure_latloop() {
+    iv=$(cat "$LATIV" 2>/dev/null)
+    case "$iv" in ''|*[!0-9]*) iv=0 ;; esac
+    [ "$iv" -gt 0 ] || return 0
+    if [ -s "$LATLP" ] && kill -0 "$(cat "$LATLP" 2>/dev/null)" 2>/dev/null; then
+        return 0
+    fi
+    setsid "$0" latautoloop < /dev/null > /dev/null 2>&1 &
+    echo $! > "$LATLP"
+    log "lat: 自动测速循环已启动（间隔 ${iv}m）"
 }
 
 do_latauto() {
     iv=$(cat "$LATIV" 2>/dev/null)
     case "$iv" in ''|*[!0-9]*) iv=0 ;; esac
     [ "$iv" -gt 0 ] || return 0
+    is_running || return 0          # 服务没跑就别测
     [ -s "$CFG" ] || return 0
     last=$(cat "$LATLAST" 2>/dev/null)
     case "$last" in ''|*[!0-9]*) last=0 ;; esac
