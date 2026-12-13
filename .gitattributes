@@ -1,0 +1,13 @@
+# ★ 语言统计：本工程是 C 项目（r106-pkg 客户端 + 打包工具）。
+#   仓库里的网页文件有两个来源，都不是本项目的源码：
+#     1) 包内页面：packages-src/<pkg>/payload/m_webui/webui/**  —— 随包安装到设备的页面
+#     2) 固件页面副本：webui/** —— 软件包管理页的正本在固件树里，这里只是便于对照
+#   标记 linguist-vendored 后 GitHub 不计入语言条，主语言回到 C。
+#   文件照常可读可 diff，比压 zip / 改后缀好维护。
+packages-src/**/m_webui/**  linguist-vendored
+webui/**                    linguist-vendored
+stage/**                    linguist-vendored
+
+# 产物
+*.zip binary
+*.gz  binary

@@ -1,5 +1,3 @@
-*.o
-/r106-pkg
-/build/
-__pycache__/
-*.pyc
+build_*/
+*.zip.tmp
+stage/
