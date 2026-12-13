@@ -684,7 +684,11 @@ static int do_install(const char *spec, int force, int dry, int depth)
         }
         printf("  文件已就位（%d 个）\n", files.n);
 
-        /* 记录到状态里，供 remove 用 */
+        /* 记录到状态里，供 remove 用。
+           ★ 这里必须**重新读一次** installed.json：依赖是在前面 ensure_deps 里装的，
+             手里这份 st 是装依赖之前的快照，直接写回去会把依赖的记录抹掉。 */
+        json_free(st);
+        st = load_state();
         {
             char sp[PATHL];
             char *buf = malloc(65536);
@@ -831,12 +835,22 @@ static int cmd_remove(const char *id)
         state_path(sp, sizeof(sp));
         n += snprintf(buf + n, cap - n, "{\n  \"schema\": 1,\n  \"installed\": {");
         for (x = inst ? inst->child : NULL; x; x = x->next) {
+            jval *fs, *f;
+            int f1 = 1;
             if (!strcmp(x->key, id)) continue;
+            /* ★ 别把别人的 files 写成空数组 —— 那样以后卸载它就没法删文件了 */
             n += snprintf(buf + n, cap - n,
-                          "%s\n    \"%s\": {\"ver\": \"%s\", \"at\": \"%s\", \"files\": [%s]}",
+                          "%s\n    \"%s\": {\"ver\": \"%s\", \"at\": \"%s\", \"files\": [",
                           first ? "" : ",", x->key, json_str(x, "ver", ""),
-                          json_str(x, "at", ""), "");
+                          json_str(x, "at", ""));
             first = 0;
+            fs = json_get(x, "files");
+            for (f = (fs && fs->t == J_ARR) ? fs->child : NULL; f; f = f->next) {
+                n += snprintf(buf + n, cap - n, "%s\"%s\"", f1 ? "" : ", ",
+                              f->t == J_STR ? f->s : "");
+                f1 = 0;
+            }
+            n += snprintf(buf + n, cap - n, "]}");
         }
         n += snprintf(buf + n, cap - n, "\n  }\n}\n");
         write_file_atomic(sp, buf, n);
