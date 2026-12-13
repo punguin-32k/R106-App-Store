@@ -1,0 +1,916 @@
+/* ============================================================================
+ *  r106-pkg —— R106 应用商店客户端（后端）
+ *
+ *  和 fota 同一个路子：单文件静态 ELF，只依赖系统 curl / unzip / sh。
+ *  索引和安装包都放在源码仓库里（raw + jsDelivr 兜底），不额外要服务器。
+ *
+ *  索引：{repo}/store/index.json           列表（只含摘要）
+ *        {repo}/store/packages/<id>.json   单包详情（含全部版本）
+ *  包：  {repo}/{path}                       path 由索引给出，如 packages/netacc/netacc-1.0.0.zip
+ *
+ *  用法：
+ *      r106-pkg update                    刷新索引
+ *      r106-pkg list [--all]              列出可装包
+ *      r106-pkg search <关键字>
+ *      r106-pkg info <id>                 看版本
+ *      r106-pkg install <id>[@ver]        安装（默认最新）
+ *      r106-pkg remove <id>               卸载
+ *      r106-pkg upgrade <id> | --all      升级
+ *      r106-pkg installed                 已安装
+ *      r106-pkg status                    给网页用的 JSON
+ * ==========================================================================*/
+
+#define _GNU_SOURCE
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <dirent.h>
+#include <errno.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
+
+#include "net.h"
+#include "json.h"
+#include "util.h"
+#include "ini.h"
+
+#define VERSION "1.0.0"
+#define CONF_PATH "/mnt/data/meig/etc/svc/pkgstore.ini"
+#define DEF_REPO "https://raw.githubusercontent.com/punguin-32k/R106-App-Store/main"
+#define DEF_BAK  "https://cdn.jsdelivr.net/gh/punguin-32k/R106-App-Store@main"
+#define DEF_ROOT "/mnt/data/pkgstore"
+#define DEF_ARCH "aarch64"
+
+#define MAXP 96          /* 一次最多处理多少个包 */
+#define PATHL 512
+
+typedef struct {
+    char repo[512];
+    char backup[512];
+    char root[256];
+    char arch[32];
+    char token[256];
+    char dest[256];       /* 安装目标前缀，默认 "/"。测试时可指到临时目录 */
+} cfg_t;
+
+static cfg_t C;
+
+/* ------------------------------------------------------------------ 小工具 */
+
+static void join(char *out, size_t cap, const char *a, const char *b)
+{
+    if (!a || !a[0]) { snprintf(out, cap, "%s", b ? b : ""); return; }
+    if (!b || !b[0]) { snprintf(out, cap, "%s", a); return; }
+    if (a[strlen(a) - 1] == '/') snprintf(out, cap, "%s%s", a, b);
+    else                         snprintf(out, cap, "%s/%s", a, b);
+}
+
+/* 递归建目录（mkdir_p 在 util.c 里只有一级，这里补全路径） */
+static void mkdirs(const char *path)
+{
+    char tmp[PATHL];
+    size_t i, n;
+    snprintf(tmp, sizeof(tmp), "%s", path);
+    n = strlen(tmp);
+    for (i = 1; i < n; i++) {
+        if (tmp[i] == '/') {
+            tmp[i] = 0;
+            mkdir(tmp, 0777);
+            tmp[i] = '/';
+        }
+    }
+    mkdir(tmp, 0777);
+}
+
+/* 复制单个文件，可指定 mode */
+static int copy_file(const char *src, const char *dst, mode_t mode)
+{
+    FILE *f = fopen(src, "rb"), *g;
+    char buf[65536];
+    size_t n;
+    char dir[PATHL];
+
+    if (!f) return -1;
+    dir_of(dst, dir, sizeof(dir));
+    mkdirs(dir);
+    g = fopen(dst, "wb");
+    if (!g) { fclose(f); return -1; }
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0) {
+        if (fwrite(buf, 1, n, g) != n) { fclose(f); fclose(g); return -1; }
+    }
+    fclose(f);
+    fclose(g);
+    if (mode) chmod(dst, mode);
+    return 0;
+}
+
+/* 递归复制目录 */
+static int copy_tree(const char *src, const char *dst)
+{
+    DIR *d = opendir(src);
+    struct dirent *de;
+    struct stat st;
+    char sp[PATHL], dp[PATHL];
+
+    if (!d) return -1;
+    mkdirs(dst);
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        join(sp, sizeof(sp), src, de->d_name);
+        join(dp, sizeof(dp), dst, de->d_name);
+        if (lstat(sp, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) {
+            if (copy_tree(sp, dp) != 0) { closedir(d); return -1; }
+        } else if (S_ISLNK(st.st_mode)) {
+            char tgt[PATHL];
+            ssize_t r = readlink(sp, tgt, sizeof(tgt) - 1);
+            if (r > 0) { tgt[r] = 0; unlink(dp); if (symlink(tgt, dp) != 0) { /* 忽略 */ } }
+        } else {
+            if (copy_file(sp, dp, st.st_mode & 07777) != 0) { closedir(d); return -1; }
+        }
+    }
+    closedir(d);
+    return 0;
+}
+
+/* 删除空目录树（只删空目录，文件由调用方按清单删） */
+static void rmdir_tree(const char *path)
+{
+    DIR *d = opendir(path);
+    struct dirent *de;
+    struct stat st;
+    char p[PATHL];
+    if (!d) return;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        join(p, sizeof(p), path, de->d_name);
+        if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) rmdir_tree(p);
+    }
+    closedir(d);
+    rmdir(path);
+}
+
+/* 粗略的版本比较（与 SPEC §5 一致：数字段按数值，其它按字符串，短的小） */
+static int ver_cmp(const char *a, const char *b)
+{
+    char ba[128], bb[128];
+    char *pa, *pb;
+
+    snprintf(ba, sizeof(ba), "%s", a ? a : "");
+    snprintf(bb, sizeof(bb), "%s", b ? b : "");
+    pa = ba; pb = bb;
+    while (1) {
+        char *ea, *eb;
+        long na, nb;
+        int adig, bdig;
+
+        if (!*pa && !*pb) return 0;
+        if (!*pa) return -1;
+        if (!*pb) return 1;
+
+        ea = strpbrk(pa, ".-");
+        eb = strpbrk(pb, ".-");
+        if (ea) *ea = 0;
+        if (eb) *eb = 0;
+
+        adig = (*pa >= '0' && *pa <= '9');
+        bdig = (*pb >= '0' && *pb <= '9');
+        if (adig && bdig) {
+            na = strtol(pa, NULL, 10);
+            nb = strtol(pb, NULL, 10);
+            if (na != nb) return na < nb ? -1 : 1;
+        } else {
+            int r = strcmp(pa, pb);
+            if (r) return r < 0 ? -1 : 1;
+        }
+        pa = ea ? ea + 1 : pa + strlen(pa);
+        pb = eb ? eb + 1 : pb + strlen(pb);
+    }
+}
+
+/* ------------------------------------------------------------------ 配置 */
+
+static void load_cfg(void)
+{
+    ini_t ini;
+    const char *v;
+    const char *conf = getenv("PKGSTORE_CONF");
+
+    if (!conf || !conf[0]) conf = CONF_PATH;
+    memset(&C, 0, sizeof(C));
+    ini_load(&ini, conf);
+    snprintf(C.repo, sizeof(C.repo), "%s", ini_get(&ini, "repo_url", DEF_REPO));
+    snprintf(C.backup, sizeof(C.backup), "%s", ini_get(&ini, "backup_url", DEF_BAK));
+    snprintf(C.root, sizeof(C.root), "%s", ini_get(&ini, "root", DEF_ROOT));
+    snprintf(C.arch, sizeof(C.arch), "%s", ini_get(&ini, "arch", DEF_ARCH));
+    snprintf(C.token, sizeof(C.token), "%s", ini_get(&ini, "token", ""));
+    snprintf(C.dest, sizeof(C.dest), "%s", ini_get(&ini, "dest", "/"));
+    ini_free(&ini);
+
+    /* 去掉尾部斜杠，拼接时统一 */
+    v = C.repo + strlen(C.repo);
+    while (v > C.repo && v[-1] == '/') ((char *)v)[-1] = 0, v--;
+    v = C.backup + strlen(C.backup);
+    while (v > C.backup && v[-1] == '/') ((char *)v)[-1] = 0, v--;
+    v = C.root + strlen(C.root);
+    while (v > C.root && v[-1] == '/') ((char *)v)[-1] = 0, v--;
+    if (C.dest[0] && C.dest[strlen(C.dest) - 1] == '/' && strlen(C.dest) > 1)
+        C.dest[strlen(C.dest) - 1] = 0;
+
+    mkdirs(C.root);
+}
+
+static void state_path(char *out, size_t cap)
+{
+    join(out, cap, C.root, "installed.json");
+}
+
+static void cache_dir(char *out, size_t cap)
+{
+    join(out, cap, C.root, "cache");
+}
+
+/* ------------------------------------------------------------------ 取远端 */
+
+/* 先主站后备用；成功返回 malloc 的文本 */
+static char *fetch(const char *rel)
+{
+    char url[1024], err[256] = "";
+    char *t;
+
+    join(url, sizeof(url), C.repo, rel);
+    LOG("取 %s", url);
+    t = net_get_text(url, C.token[0] ? C.token : NULL, NULL);
+    if (t) return t;
+
+    net_last_error(err, sizeof(err));
+    ERR("主站失败：%s", err[0] ? err : "无响应");
+
+    if (C.backup[0]) {
+        join(url, sizeof(url), C.backup, rel);
+        LOG("改用备用：%s", url);
+        t = net_get_text(url, C.token[0] ? C.token : NULL, NULL);
+        if (t) return t;
+        net_last_error(err, sizeof(err));
+        ERR("备用也失败：%s", err[0] ? err : "无响应");
+    }
+    return NULL;
+}
+
+/* 下载包体到 outfile，成功返回 0 */
+static int fetch_file(const char *rel, const char *sha, const char *outfile)
+{
+    char url[1024], err[256] = "";
+    int rc;
+
+    join(url, sizeof(url), C.repo, rel);
+    LOG("下载 %s", url);
+    rc = net_download(url, C.token[0] ? C.token : NULL, NULL, outfile, sha, err, sizeof(err));
+    if (rc == 0) return 0;
+    ERR("主站下载失败：%s", err[0] ? err : "未知");
+
+    if (C.backup[0]) {
+        join(url, sizeof(url), C.backup, rel);
+        LOG("改用备用：%s", url);
+        rc = net_download(url, C.token[0] ? C.token : NULL, NULL, outfile, sha, err, sizeof(err));
+        if (rc == 0) return 0;
+        ERR("备用下载失败：%s", err[0] ? err : "未知");
+    }
+    return -1;
+}
+
+/* ------------------------------------------------------------------ 索引 */
+
+static char *load_index(int use_cache, int *fresh)
+{
+    char p[PATHL], dir[PATHL];
+    char *t;
+
+    if (fresh) *fresh = 0;
+    cache_dir(dir, sizeof(dir));
+    join(p, sizeof(p), dir, "index.json");
+
+    if (!use_cache) {
+        t = fetch("store/index.json");
+        if (t) {
+            mkdirs(dir);
+            write_file_atomic(p, t, (long)strlen(t));
+            if (fresh) *fresh = 1;
+            return t;
+        }
+        ERR("刷新索引失败，尝试用缓存");
+    }
+    t = slurp(p, NULL);
+    if (!t) ERR("本地没有索引缓存，先跑一次 `r106-pkg update`");
+    return t;
+}
+
+static jval *pkg_array(jval *root)
+{
+    jval *a = json_get(root, "packages");
+    return (a && a->t == J_ARR) ? a->child : NULL;
+}
+
+/* 拉单包详情（带缓存） */
+static jval *load_detail(const char *id, int use_cache)
+{
+    char rel[PATHL], p[PATHL], dir[PATHL];
+    char *t = NULL;
+    jval *v = NULL;
+
+    snprintf(rel, sizeof(rel), "store/packages/%s.json", id);
+    cache_dir(dir, sizeof(dir));
+    join(p, sizeof(p), dir, "detail.json");
+
+    if (use_cache) t = slurp(p, NULL);
+    if (!t) {
+        t = fetch(rel);
+        if (t) { mkdirs(dir); write_file_atomic(p, t, (long)strlen(t)); }
+    }
+    if (!t) return NULL;
+    v = json_parse(t);
+    free(t);
+    return v;
+}
+
+/* ------------------------------------------------------------------ 已安装 */
+
+static jval *load_state(void)
+{
+    char p[PATHL];
+    char *t;
+    jval *v;
+
+    state_path(p, sizeof(p));
+    t = slurp(p, NULL);
+    if (!t) return json_parse("{\"schema\":1,\"installed\":{}}");
+    v = json_parse(t);
+    free(t);
+    if (!v) v = json_parse("{\"schema\":1,\"installed\":{}}");
+    return v;
+}
+
+static jval *state_entry(jval *st, const char *id)
+{
+    jval *inst = json_get(st, "installed");
+    if (!inst || inst->t != J_OBJ) return NULL;
+    return json_get(inst, id);
+}
+
+/* ------------------------------------------------------------------ 包内清单 */
+
+/* 从 manifest.json 里取字段；失败返回 NULL */
+static jval *read_manifest(const char *stage, char *err, int cap)
+{
+    char p[PATHL];
+    char *t;
+    jval *m;
+
+    join(p, sizeof(p), stage, "manifest.json");
+    t = slurp(p, NULL);
+    if (!t) { snprintf(err, cap, "包里没有 manifest.json"); return NULL; }
+    m = json_parse(t);
+    free(t);
+    if (!m) { snprintf(err, cap, "manifest.json 不是合法 JSON"); return NULL; }
+    return m;
+}
+
+/* 动态字符串表：收集 payload 里的文件清单 */
+typedef struct { char **v; int n, cap; } strlist;
+
+static void sl_add(strlist *l, const char *s)
+{
+    if (l->n == l->cap) {
+        l->cap = l->cap ? l->cap * 2 : 32;
+        l->v = realloc(l->v, sizeof(char *) * l->cap);
+    }
+    l->v[l->n++] = strdup(s);
+}
+
+static void sl_free(strlist *l)
+{
+    int i;
+    for (i = 0; i < l->n; i++) free(l->v[i]);
+    free(l->v);
+    l->v = NULL; l->n = l->cap = 0;
+}
+
+/* 递归收集 payload 下的文件（相对路径） */
+static void collect_files(const char *base, const char *sub, strlist *l)
+{
+    DIR *d;
+    struct dirent *de;
+    char full[PATHL], rel[PATHL];
+    struct stat st;
+
+    join(full, sizeof(full), base, sub);
+    d = opendir(full);
+    if (!d) return;
+    while ((de = readdir(d)) != NULL) {
+        if (!strcmp(de->d_name, ".") || !strcmp(de->d_name, "..")) continue;
+        if (sub[0]) snprintf(rel, sizeof(rel), "%s/%s", sub, de->d_name);
+        else        snprintf(rel, sizeof(rel), "%s", de->d_name);
+        join(full, sizeof(full), base, rel);
+        if (lstat(full, &st) == 0 && S_ISDIR(st.st_mode)) collect_files(base, rel, l);
+        else                                              sl_add(l, rel);
+    }
+    closedir(d);
+}
+
+/* ------------------------------------------------------------------ 命令：list/search/info */
+
+static void print_row(jval *p)
+{
+    printf("%-14s %-10s %-8s %9.0f  %s\n",
+           json_str(p, "id", "?"), json_str(p, "latest", "-"),
+           json_str(p, "category", "-"),
+           json_num(p, "size", 0),
+           json_str(p, "name", ""));
+}
+
+static int cmd_list(int all)
+{
+    char *t = load_index(1, NULL);
+    jval *root, *p;
+    jval *st;
+    int n = 0;
+
+    if (!t) return 1;
+    root = json_parse(t);
+    free(t);
+    if (!root) { ERR("索引不是合法 JSON"); return 1; }
+
+    st = load_state();
+    printf("%-14s %-10s %-8s %9s  %s\n", "ID", "LATEST", "CATEGORY", "SIZE", "NAME");
+    printf("--------------------------------------------------------------\n");
+    for (p = pkg_array(root); p; p = p->next) {
+        const char *id = json_str(p, "id", "");
+        jval *e = state_entry(st, id);
+        int inst = (e != NULL);
+        if (!all && 0) continue;
+        print_row(p);
+        if (inst) printf("               ^ 已安装 %s\n", json_str(e, "ver", ""));
+        n++;
+    }
+    if (!n) printf("（索引是空的）\n");
+    json_free(root);
+    json_free(st);
+    return 0;
+}
+
+static int cmd_search(const char *kw)
+{
+    char *t = load_index(1, NULL);
+    jval *root, *p;
+    int n = 0;
+
+    if (!t) return 1;
+    root = json_parse(t);
+    free(t);
+    if (!root) return 1;
+    for (p = pkg_array(root); p; p = p->next) {
+        char hay[512];
+        snprintf(hay, sizeof(hay), "%s %s %s",
+                 json_str(p, "id", ""), json_str(p, "name", ""),
+                 json_str(p, "summary", ""));
+        if (!strcasestr(hay, kw)) continue;
+        print_row(p);
+        n++;
+    }
+    if (!n) printf("没有匹配 \"%s\" 的包\n", kw);
+    json_free(root);
+    return 0;
+}
+
+static int cmd_info(const char *id)
+{
+    jval *d = load_detail(id, 1);
+    jval *vs;
+    if (!d) { ERR("取不到 %s 的详情", id); return 1; }
+    printf("%s  (%s)\n", json_str(d, "name", id), id);
+    printf("  summary : %s\n", json_str(d, "summary", ""));
+    printf("  category: %s   arch: %s\n",
+           json_str(d, "category", "-"), json_str(d, "arch", "-"));
+    printf("  latest  : %s\n", json_str(d, "latest", "-"));
+    printf("  versions:\n");
+    vs = json_get(d, "versions");
+    for (jval *v = (vs && vs->t == J_ARR) ? vs->child : NULL; v; v = v->next) {
+        printf("    %-14s %-11s %9.0f  %s\n",
+               json_str(v, "ver", "?"), json_str(v, "date", ""),
+               json_num(v, "size", 0), json_str(v, "notes", ""));
+    }
+    json_free(d);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ 命令：install */
+
+/* 在 versions 数组里找指定版本（ver 为空则取 latest） */
+static jval *pick_version(jval *detail, const char *ver)
+{
+    jval *vs = json_get(detail, "versions");
+    const char *want = (ver && ver[0]) ? ver : json_str(detail, "latest", "");
+    jval *v;
+
+    if (!vs || vs->t != J_ARR) return NULL;
+    for (v = vs->child; v; v = v->next) {
+        const char *x = json_str(v, "ver", "");
+        if (x && !strcmp(x, want)) return v;
+    }
+    return NULL;
+}
+
+static int do_install(const char *spec, int force, int dry)
+{
+    char id[64], ver[64] = "", tmp[PATHL];
+    char stage[PATHL], zip[PATHL], err[256] = "";
+    char *colon;
+    jval *d, *v, *st, *man;
+    const char *rel, *sha;
+    int rc = 1;
+
+    snprintf(id, sizeof(id), "%s", spec);
+    colon = strrchr(id, '@');
+    if (colon) { *colon = 0; snprintf(ver, sizeof(ver), "%s", colon + 1); }
+
+    if (!id[0]) { ERR("用法：install <id>[@ver]"); return 1; }
+
+    d = load_detail(id, 1);
+    if (!d) { ERR("没有这个包：%s", id); return 1; }
+
+    v = pick_version(d, ver);
+    if (!v) { ERR("%s 没有版本 %s", id, ver[0] ? ver : json_str(d, "latest", "?")); goto out_d; }
+
+    rel = json_str(v, "path", "");
+    sha = json_str(v, "sha256", "");
+    if (!rel[0] || !sha[0]) { ERR("索引里缺 path 或 sha256，拒绝安装"); goto out_d; }
+
+    st = load_state();
+    {
+        jval *e = state_entry(st, id);
+        if (e && !force) {
+            const char *cur = json_str(e, "ver", "");
+            if (cur && !strcmp(cur, json_str(v, "ver", ""))) {
+                printf("%s 已经是 %s，无需安装（--force 可强制重装）\n", id, cur);
+                json_free(st); goto out_d;
+            }
+        }
+    }
+
+    printf("安装 %s %s\n", id, json_str(v, "ver", ""));
+    printf("  大小 %0.f 字节  sha256 %s…\n", json_num(v, "size", 0), sha);
+
+    if (dry) { printf("  [dry-run] 到此为止\n"); json_free(st); goto out_d; }
+
+    /* 1) 下载并校验 */
+    join(tmp, sizeof(tmp), C.root, "tmp");
+    mkdirs(tmp);
+    snprintf(zip, sizeof(zip), "%s/%s-%s.zip", tmp, id, json_str(v, "ver", ""));
+    if (fetch_file(rel, sha, zip) != 0) { ERR("下载失败"); json_free(st); goto out_d; }
+    printf("  校验通过\n");
+
+    /* 2) 解压 */
+    snprintf(stage, sizeof(stage), "%s/%s-stage", tmp, id);
+    {
+        char cmd[PATHL * 3];
+        unlink(stage);
+        rmdir_tree(stage);
+        mkdirs(stage);
+        snprintf(cmd, sizeof(cmd), "unzip -o -q '%s' -d '%s' 2>&1", zip, stage);
+        if (system(cmd) != 0) { ERR("解压失败（设备上有 unzip 吗？）"); json_free(st); goto out_d; }
+    }
+
+    /* 3) 校验 manifest */
+    man = read_manifest(stage, err, sizeof(err));
+    if (!man) { ERR("%s", err); json_free(st); goto out_d; }
+    if (strcmp(json_str(man, "id", ""), id) != 0) {
+        ERR("manifest 里的 id（%s）与索引不符", json_str(man, "id", "?"));
+        json_free(man); json_free(st); goto out_d;
+    }
+    {
+        const char *march = json_str(man, "arch", "");
+        if (march[0] && strcmp(march, "any") && strcmp(march, C.arch)) {
+            ERR("架构不符：包是 %s，本机 %s", march, C.arch);
+            json_free(man); json_free(st); goto out_d;
+        }
+    }
+
+    /* 4) 收集清单 → 备份将被覆盖的文件 → 铺 payload */
+    {
+        char payload[PATHL];
+        strlist files = {0};
+        char backup[PATHL];
+        int i;
+
+        join(payload, sizeof(payload), stage, "payload");
+        collect_files(payload, "", &files);
+        if (!files.n) { ERR("包里 payload/ 是空的"); json_free(man); json_free(st); goto out_d; }
+
+        snprintf(backup, sizeof(backup), "%s/backup/%s/%s", C.root, id,
+                 json_str(v, "ver", ""));
+        for (i = 0; i < files.n; i++) {
+            char src[PATHL], dst[PATHL];
+            snprintf(src, sizeof(src), "%s/%s", C.dest, files.v[i]);
+            if (file_exists(src)) {
+                snprintf(dst, sizeof(dst), "%s/%s", backup, files.v[i]);
+                if (copy_file(src, dst, 0) == 0) LOG("备份 %s", src);
+            }
+        }
+
+        if (copy_tree(payload, C.dest) != 0) {
+            ERR("写文件失败（空间不足？）");
+            sl_free(&files); json_free(man); json_free(st); goto out_d;
+        }
+        printf("  文件已就位（%d 个）\n", files.n);
+
+        /* 记录到状态里，供 remove 用 */
+        {
+            char sp[PATHL];
+            char *buf = malloc(65536);
+            long n = 0, cap = 65536;
+            jval *inst = json_get(st, "installed"), *e;
+            int first = 1;
+
+            state_path(sp, sizeof(sp));
+            n += snprintf(buf + n, cap - n, "{\n  \"schema\": 1,\n  \"installed\": {");
+            for (e = inst ? inst->child : NULL; e; e = e->next) {
+                if (!strcmp(e->key, id)) continue;
+                {
+                    jval *fs = json_get(e, "files"), *f;
+                    int f1 = 1;
+                    n += snprintf(buf + n, cap - n,
+                                  "%s\n    \"%s\": {\"ver\": \"%s\", \"at\": \"%s\", \"files\": [",
+                                  first ? "" : ",", e->key, json_str(e, "ver", ""),
+                                  json_str(e, "at", ""));
+                    first = 0;
+                    for (f = (fs && fs->t == J_ARR) ? fs->child : NULL; f; f = f->next) {
+                        n += snprintf(buf + n, cap - n, "%s\"%s\"", f1 ? "" : ", ",
+                                      f->t == J_STR ? f->s : "");
+                        f1 = 0;
+                    }
+                    n += snprintf(buf + n, cap - n, "]}");
+                }
+            }
+            {
+                char now[32];
+                time_t tt = time(NULL);
+                struct tm tmv;
+                gmtime_r(&tt, &tmv);
+                strftime(now, sizeof(now), "%Y-%m-%dT%H:%M:%SZ", &tmv);
+                n += snprintf(buf + n, cap - n,
+                              "%s\n    \"%s\": {\"ver\": \"%s\", \"at\": \"%s\", \"files\": [",
+                              first ? "" : ",", id, json_str(v, "ver", ""), now);
+                for (i = 0; i < files.n; i++) {
+                    n += snprintf(buf + n, cap - n, "%s\"%s\"", i ? ", " : "", files.v[i]);
+                }
+                n += snprintf(buf + n, cap - n, "]}");
+            }
+            n += snprintf(buf + n, cap - n, "\n  }\n}\n");
+            write_file_atomic(sp, buf, n);
+            free(buf);
+        }
+        sl_free(&files);
+    }
+
+    /* 5) 跑安装脚本 */
+    {
+        char hook[PATHL];
+        join(hook, sizeof(hook), stage, "install.sh");
+        if (file_exists(hook)) {
+            char cmd[PATHL * 2];
+            printf("  执行 install.sh…\n");
+            snprintf(cmd, sizeof(cmd),
+                     "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' sh '%s' 2>&1",
+                     id, json_str(v, "ver", ""), C.root, hook);
+            if (system(cmd) != 0) {
+                ERR("install.sh 返回非 0（继续记录为已安装，请检查日志）");
+            }
+        }
+    }
+
+    /* 把 uninstall.sh 留在状态目录里，卸载时才找得到 */
+    {
+        char uh[PATHL], keep[PATHL], keepdir[PATHL];
+        join(uh, sizeof(uh), stage, "uninstall.sh");
+        if (file_exists(uh)) {
+            snprintf(keepdir, sizeof(keepdir), "%s/%s", C.root, id);
+            mkdirs(keepdir);
+            snprintf(keep, sizeof(keep), "%s/uninstall.sh", keepdir);
+            copy_file(uh, keep, 0755);
+        }
+    }
+
+    printf("完成：%s %s\n", id, json_str(v, "ver", ""));
+    rc = 0;
+
+    /* 清理 */
+    {
+        char cmd[PATHL * 2];
+        snprintf(cmd, sizeof(cmd), "rm -rf '%s' '%s'", stage, zip);
+        if (system(cmd) != 0) { /* 忽略 */ }
+    }
+
+out_d:
+    json_free(d);
+    return rc;
+}
+
+/* ------------------------------------------------------------------ 命令：remove */
+
+static int cmd_remove(const char *id)
+{
+    jval *st = load_state();
+    jval *e = state_entry(st, id);
+    char hook[PATHL];
+
+    if (!e) { ERR("%s 没有安装", id); json_free(st); return 1; }
+
+    /* 安装时把 uninstall.sh 留在了 <root>/<id>/uninstall.sh */
+    snprintf(hook, sizeof(hook), "%s/%s/uninstall.sh", C.root, id);
+    if (file_exists(hook)) {
+        char cmd[PATHL * 2];
+        printf("执行 uninstall.sh…\n");
+        snprintf(cmd, sizeof(cmd), "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' sh '%s' 2>&1",
+                 id, json_str(e, "ver", ""), C.root, hook);
+        if (system(cmd) != 0) ERR("uninstall.sh 返回非 0");
+    }
+
+    {
+        jval *files = json_get(e, "files");
+        int n = 0;
+        jval *f;
+        for (f = (files && files->t == J_ARR) ? files->child : NULL; f; f = f->next) {
+            char p[PATHL];
+            snprintf(p, sizeof(p), "%s/%s", C.dest, f->t == J_STR ? f->s : "");
+            if (unlink(p) == 0) n++;
+        }
+        printf("  删除 %d 个文件\n", n);
+    }
+
+    /* 从状态里摘掉 */
+    {
+        char sp[PATHL];
+        char *buf = malloc(65536);
+        long n = 0, cap = 65536;
+        jval *inst = json_get(st, "installed"), *x;
+        int first = 1;
+
+        state_path(sp, sizeof(sp));
+        n += snprintf(buf + n, cap - n, "{\n  \"schema\": 1,\n  \"installed\": {");
+        for (x = inst ? inst->child : NULL; x; x = x->next) {
+            if (!strcmp(x->key, id)) continue;
+            n += snprintf(buf + n, cap - n,
+                          "%s\n    \"%s\": {\"ver\": \"%s\", \"at\": \"%s\", \"files\": [%s]}",
+                          first ? "" : ",", x->key, json_str(x, "ver", ""),
+                          json_str(x, "at", ""), "");
+            first = 0;
+        }
+        n += snprintf(buf + n, cap - n, "\n  }\n}\n");
+        write_file_atomic(sp, buf, n);
+        free(buf);
+    }
+
+    json_free(st);
+    printf("已卸载 %s\n", id);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ 命令：status */
+
+static int cmd_status(void)
+{
+    char *t = load_index(1, NULL);
+    jval *root, *p;
+    jval *st;
+    int first = 1;
+
+    st = load_state();
+    if (!t) {
+        printf("{\"retcode\":1,\"msg\":\"no index\"}\n");
+        json_free(st);
+        return 1;
+    }
+    root = json_parse(t);
+    free(t);
+    if (!root) { printf("{\"retcode\":1,\"msg\":\"bad index\"}\n"); json_free(st); return 1; }
+
+    printf("{\"retcode\":0,\"count\":%d,\"packages\":[", (int)json_num(root, "count", 0));
+    for (p = pkg_array(root); p; p = p->next) {
+        const char *id = json_str(p, "id", "");
+        jval *e = state_entry(st, id);
+        const char *inst = e ? json_str(e, "ver", "") : "";
+        int has_update = (e && inst[0] && ver_cmp(json_str(p, "latest", ""), inst) > 0);
+        printf("%s{\"id\":\"%s\",\"name\":\"%s\",\"latest\":\"%s\",\"installed\":\"%s\","
+               "\"update\":%d,\"size\":%.0f,\"category\":\"%s\"}",
+               first ? "" : ",", id, json_str(p, "name", ""),
+               json_str(p, "latest", ""), inst, has_update ? 1 : 0,
+               json_num(p, "size", 0), json_str(p, "category", ""));
+        first = 0;
+    }
+    printf("]}\n");
+    json_free(root);
+    json_free(st);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ 命令：update */
+
+static int cmd_update(void)
+{
+    char *t = load_index(0, NULL);
+    jval *root;
+    int n = 0;
+
+    if (!t) return 1;
+    root = json_parse(t);
+    if (!root) { ERR("索引不是合法 JSON"); free(t); return 1; }
+    {
+        jval *p;
+        for (p = pkg_array(root); p; p = p->next) n++;
+    }
+    printf("索引已更新：%d 个包\n", n);
+    json_free(root);
+    free(t);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ main */
+
+static void usage(void)
+{
+    printf(
+        "r106-pkg %s —— R106 应用商店客户端\n"
+        "\n"
+        "用法:\n"
+        "  r106-pkg update                  刷新索引\n"
+        "  r106-pkg list                    列出可装包\n"
+        "  r106-pkg search <关键字>         搜索\n"
+        "  r106-pkg info <id>               看版本与说明\n"
+        "  r106-pkg install <id>[@ver]      安装（默认最新）\n"
+        "  r106-pkg install <id> --force    强制重装\n"
+        "  r106-pkg install <id> --dry-run  只看会做什么\n"
+        "  r106-pkg remove <id>             卸载\n"
+        "  r106-pkg upgrade <id> | --all    升级\n"
+        "  r106-pkg installed               已安装列表\n"
+        "  r106-pkg status                  给网页用的 JSON\n"
+        "  r106-pkg -v                      版本信息\n"
+        "\n"
+        "配置: %s\n"
+        "  repo_url / backup_url / root / arch / token\n"
+        "\n"
+        "索引: {repo}/store/index.json ，包在 {repo}/{path}\n",
+        VERSION, CONF_PATH);
+}
+
+int main(int argc, char **argv)
+{
+    const char *cmd;
+
+    if (argc < 2 || !strcmp(argv[1], "-h") || !strcmp(argv[1], "--help")) {
+        usage();
+        return argc < 2 ? 1 : 0;
+    }
+    if (!strcmp(argv[1], "-v") || !strcmp(argv[1], "--version")) {
+        printf("r106-pkg %s\n", VERSION);
+        return 0;
+    }
+
+    load_cfg();
+    cmd = argv[1];
+
+    if (!strcmp(cmd, "update"))    return cmd_update();
+    if (!strcmp(cmd, "list"))      return cmd_list(1);
+    if (!strcmp(cmd, "status"))    return cmd_status();
+    if (!strcmp(cmd, "installed")) return cmd_list(0);
+
+    if (!strcmp(cmd, "search")) {
+        if (argc < 3) { ERR("search 需要关键字"); return 1; }
+        return cmd_search(argv[2]);
+    }
+    if (!strcmp(cmd, "info")) {
+        if (argc < 3) { ERR("info 需要包名"); return 1; }
+        return cmd_info(argv[2]);
+    }
+    if (!strcmp(cmd, "install")) {
+        int i, force = 0, dry = 0;
+        if (argc < 3) { ERR("install 需要包名"); return 1; }
+        for (i = 3; i < argc; i++) {
+            if (!strcmp(argv[i], "--force")) force = 1;
+            else if (!strcmp(argv[i], "--dry-run")) dry = 1;
+        }
+        return do_install(argv[2], force, dry);
+    }
+    if (!strcmp(cmd, "remove")) {
+        if (argc < 3) { ERR("remove 需要包名"); return 1; }
+        return cmd_remove(argv[2]);
+    }
+    if (!strcmp(cmd, "upgrade")) {
+        if (argc < 3) { ERR("upgrade 需要包名或 --all"); return 1; }
+        return do_install(argv[2], 1, 0);
+    }
+
+    usage();
+    return 1;
+}

@@ -1,0 +1,6 @@
+*.o
+/r106-pkg
+/build/
+/dist/
+__pycache__/
+*.pyc

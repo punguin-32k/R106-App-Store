@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "netacc",
+  "name": "网络加速",
+  "summary": "sing-box 分流（演示）",
+  "description": "sing-box 分流（演示）",
+  "category": "network",
+  "arch": "aarch64",
+  "homepage": "",
+  "latest": "1.0.0",
+  "versions": [
+    {
+      "ver": "1.0.0",
+      "date": "2026-12-13",
+      "size": 717,
+      "sha256": "2f5d305bb63a8ea79a0f33c6b971a17de455604ca5419be01e2f76ecd028cf19",
+      "path": "packages/netacc/netacc-1.0.0.zip",
+      "notes": "首个版本：sing-box 分流 + 订阅",
+      "channel": "stable"
+    }
+  ],
+  "updated": "2026-12-13"
+}
