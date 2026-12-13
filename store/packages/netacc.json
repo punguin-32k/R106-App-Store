@@ -12,8 +12,8 @@
     {
       "ver": "1.0.0",
       "date": "2026-12-13",
-      "size": 717,
-      "sha256": "2f5d305bb63a8ea79a0f33c6b971a17de455604ca5419be01e2f76ecd028cf19",
+      "size": 819,
+      "sha256": "dd19f97f7bb6ed3cc97d7cc1dfc39f0be4f3095c5b941efddf144795087dcefb",
       "path": "packages/netacc/netacc-1.0.0.zip",
       "notes": "首个版本：sing-box 分流 + 订阅",
       "channel": "stable"

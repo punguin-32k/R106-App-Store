@@ -104,3 +104,64 @@ grep -q myapp /etc/init.d/rc.local 2>/dev/null || \
 （客户端会提示备份位置，但不自动恢复——避免把用户后来的修改盖掉）。
 
 `uninstall.sh` 在删文件**之前**执行，用来停服务、清开机自启等。
+
+---
+
+## 7. 侧边栏入口（ui 声明）
+
+包可以声明"装完之后网页侧边栏多一个入口"，卸载后入口自动消失。
+前端不需要维护任何静态菜单表，只渲染 `r106-pkg ui` 的输出。
+
+### manifest 里怎么写
+
+```json
+{
+  "ui": {
+    "menu": [
+      {
+        "id": "netacc",
+        "group": "app",
+        "label": "网络加速",
+        "label_en": "Network Accel",
+        "icon": "netacc",
+        "page": "netacc.html",
+        "order": 40
+      }
+    ]
+  }
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+`id` | 菜单项唯一 id，建议与包 id 一致 |
+`group` | 归到哪个分组；`app` 是商店应用的默认分组 |
+`label` / `label_en` | 中英文显示名（缺省用 manifest.name）|
+`icon` | 图标名（前端按名字找 `/images/<icon>.png`，没有就用首字母）|
+`page` | 页面文件名，必须在 `payload/m_webui/webui/html/` 里随包安装 |
+`order` | 组内排序，越小越靠前 |
+
+一个包可以声明多个菜单（比如"网络加速" + "加速日志"）。
+
+### 客户端怎么输出
+
+```sh
+$ r106-pkg ui
+{"retcode":0,"menus":[
+  {"pkg":"netacc","ver":"1.0.0","id":"netacc","group":"app",
+   "label":"网络加速","label_en":"Network Accel","icon":"netacc",
+   "page":"netacc.html","order":40}
+]}
+```
+
+只列**已安装**的包；manifest 在安装时被复制到 `<root>/<id>/manifest.json`，
+卸载时连目录一起删掉，所以状态天然跟着包走。
+
+### 前端怎么用
+
+1. 页面加载时 `GET /do/pkg/ui`（固件里的 ctl 转发到 `r106-pkg ui`）
+2. 按 `group` 把条目注入到对应分组的 `<ul>`
+3. 点菜单 → `settings.html#<id>` → 加载 `/html/<page>`
+4. 包里删了页面但菜单还在时，前端要能优雅降级（提示"页面缺失，请重装"）
+
+> 这一层是"前端自适应"的全部秘密：**包声明 UI，壳负责渲染**。

@@ -690,6 +690,18 @@ static int do_install(const char *spec, int force, int dry)
         }
     }
 
+    /* manifest.json 也留一份：`r106-pkg ui` 要靠它知道这个包声明了哪些菜单 */
+    {
+        char mh[PATHL], keep[PATHL], keepdir[PATHL];
+        join(mh, sizeof(mh), stage, "manifest.json");
+        if (file_exists(mh)) {
+            snprintf(keepdir, sizeof(keepdir), "%s/%s", C.root, id);
+            mkdirs(keepdir);
+            snprintf(keep, sizeof(keep), "%s/manifest.json", keepdir);
+            copy_file(mh, keep, 0644);
+        }
+    }
+
     /* 把 uninstall.sh 留在状态目录里，卸载时才找得到 */
     {
         char uh[PATHL], keep[PATHL], keepdir[PATHL];
@@ -772,6 +784,16 @@ static int cmd_remove(const char *id)
         free(buf);
     }
 
+    /* 清掉这个包的元数据目录（manifest / uninstall.sh） */
+    {
+        char keepdir[PATHL], m1[PATHL], m2[PATHL];
+        snprintf(keepdir, sizeof(keepdir), "%s/%s", C.root, id);
+        snprintf(m1, sizeof(m1), "%s/manifest.json", keepdir);
+        snprintf(m2, sizeof(m2), "%s/uninstall.sh", keepdir);
+        unlink(m1); unlink(m2);
+        rmdir(keepdir);
+    }
+
     json_free(st);
     printf("已卸载 %s\n", id);
     return 0;
@@ -811,6 +833,60 @@ static int cmd_status(void)
     }
     printf("]}\n");
     json_free(root);
+    json_free(st);
+    return 0;
+}
+
+/* ------------------------------------------------------------------ 命令：ui
+ *
+ * 把"已安装的包声明了哪些菜单"汇总成 JSON，给网页渲染侧边栏用。
+ * 包的 manifest 里这么写：
+ *   "ui": { "menu": [ { "id":"netacc", "group":"app", "label":"网络加速",
+ *                       "label_en":"Network Accel", "icon":"netacc",
+ *                       "page":"netacc.html", "order":40 } ] }
+ * 装了就出现，卸了就消失 —— 前端不需要维护任何静态列表。
+ */
+static int cmd_ui(void)
+{
+    jval *st = load_state();
+    jval *inst = json_get(st, "installed");
+    jval *e;
+    int first = 1;
+
+    printf("{\"retcode\":0,\"menus\":[");
+    for (e = inst ? inst->child : NULL; e; e = e->next) {
+        char mf[PATHL], *t;
+        jval *man, *ui, *menu;
+
+        snprintf(mf, sizeof(mf), "%s/%s/manifest.json", C.root, e->key);
+        t = slurp(mf, NULL);
+        if (!t) continue;
+        man = json_parse(t);
+        free(t);
+        if (!man) continue;
+
+        ui = json_get(man, "ui");
+        menu = ui ? json_get(ui, "menu") : NULL;
+        if (menu && menu->t == J_ARR) {
+            jval *m;
+            for (m = menu->child; m; m = m->next) {
+                printf("%s{\"pkg\":\"%s\",\"ver\":\"%s\",\"id\":\"%s\",\"group\":\"%s\","
+                       "\"label\":\"%s\",\"label_en\":\"%s\",\"icon\":\"%s\","
+                       "\"page\":\"%s\",\"order\":%.0f}",
+                       first ? "" : ",", e->key, json_str(e, "ver", ""),
+                       json_str(m, "id", e->key),
+                       json_str(m, "group", "app"),
+                       json_str(m, "label", json_str(man, "name", e->key)),
+                       json_str(m, "label_en", json_str(man, "name", e->key)),
+                       json_str(m, "icon", ""),
+                       json_str(m, "page", ""),
+                       json_num(m, "order", 50));
+                first = 0;
+            }
+        }
+        json_free(man);
+    }
+    printf("]}\n");
     json_free(st);
     return 0;
 }
@@ -855,6 +931,7 @@ static void usage(void)
         "  r106-pkg upgrade <id> | --all    升级\n"
         "  r106-pkg installed               已安装列表\n"
         "  r106-pkg status                  给网页用的 JSON\n"
+        "  r106-pkg ui                      已装包声明的菜单（网页侧边栏用）\n"
         "  r106-pkg -v                      版本信息\n"
         "\n"
         "配置: %s\n"
@@ -883,6 +960,7 @@ int main(int argc, char **argv)
     if (!strcmp(cmd, "update"))    return cmd_update();
     if (!strcmp(cmd, "list"))      return cmd_list(1);
     if (!strcmp(cmd, "status"))    return cmd_status();
+    if (!strcmp(cmd, "ui"))        return cmd_ui();
     if (!strcmp(cmd, "installed")) return cmd_list(0);
 
     if (!strcmp(cmd, "search")) {
