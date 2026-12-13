@@ -1,17 +1,17 @@
 {
   "schema": 1,
-  "generated": "2026-12-13T06:45:53Z",
+  "generated": "2026-12-13T07:20:46Z",
   "count": 1,
   "packages": [
     {
       "id": "netacc",
       "name": "网络加速",
-      "summary": "sing-box TCP 分流：国内直连、国外走节点，支持 anytls 订阅",
+      "summary": "sing-box TCP 分流：订阅管理 / 节点切换 / 延迟测速 / 全局与规则模式",
       "category": "network",
       "arch": "aarch64",
       "latest": "1.0.0",
       "updated": "2026-12-13",
-      "size": 6366,
+      "size": 23690,
       "path": "packages/netacc/netacc-1.0.0.zip",
       "versions": 1
     }

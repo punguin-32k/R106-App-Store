@@ -1,0 +1,219 @@
+<div id="menu-left-settings">
+    <ul class="menu-ul">
+        <li id="home">
+            <span class="ul-normal" tabindex="2">
+                <img class="leftmenu-img" src="../images/Home.png" alt=""/>
+                <span class="label-span" id="label-home"></span>
+            </span>
+            <ul class="hide">
+                <li id="status" class="li-item" tabindex="3">
+                    <a href="../html/settings.html#status"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="sms">
+            <span class="ul-normal" tabindex="4">
+                <img class="leftmenu-img" src="../images/SMS.png" alt=""/>
+                <span class="label-span" id="label-sms"></span>
+            </span>
+            <ul class="hide">
+                <li id="shortmessage" class="li-item" tabindex="5">
+                    <a href="../html/settings.html#shortmessage"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="mobilenetwork">
+            <span class="ul-normal" tabindex="6">
+                <img class="leftmenu-img" src="../images/mobile.png" alt=""/>
+                <span class="label-span" id="label-mobilenetwork"></span>
+            </span>
+            <ul class="hide">
+                <li id="mobileconnection" class="li-item" tabindex="7">
+                    <a href="../html/settings.html#mobileconnection"><span></span></a>
+                </li>
+                <li id="cardmode" class="li-item" tabindex="8">
+                    <a href="../html/settings.html#cardmode"><span></span></a>
+                </li>
+                <li id="profilemanagement" class="li-item" tabindex="8">
+                    <a href="../html/settings.html#profilemanagement"><span></span></a>
+                </li>
+                <li id="networksetting" class="li-item" tabindex="9">
+                    <a href="../html/settings.html#networksetting"><span></span></a>
+                </li>
+                <li id="bandpass" class="li-item" tabindex="47">
+                    <a href="../html/settings.html#bandpass"><span></span></a>
+                </li>
+                <li id="rfparamters" class="li-item" tabindex="10">
+                    <a href="../html/settings.html#rfparamters"><span></span></a>
+                </li>
+                <li id="pinmanagement" class="li-item" tabindex="11">
+                    <a href="../html/settings.html#pinmanagement"><span></span></a>
+                </li>
+
+                <li id="NR5GConfiguration" class="li-item" style="display: none" tabindex="12">
+                    <a href="../html/settings.html#NR5GConfiguration"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="internet">
+            <span class="ul-normal" tabindex="13">
+                <img class="leftmenu-img" src="../images/internet.png" alt=""/>
+                <span class="label-span" id="label-internet"></span>
+            </span>
+            <ul class="hide">
+                <!-- ★ 顺序必须与 config.xml 里 <internet> 的子节点顺序、以及
+                     common.js 的 pageTitle[3] 一一对应。
+                     pageTitle[3] = [ethernet, sta(=已改文案为"流量统计"), dhcp, dns, vpn]
+                     所以 statistics 必须排在 dnssetting 之前，否则
+                     "显示流量统计、点进去是 DNS"这种错位就会复现。 -->
+                <li id="ethernet" class="li-item" tabindex="14">
+                    <a href="../html/settings.html#ethernet"><span></span></a>
+                </li>
+                <li id="statistics" class="li-item" tabindex="15">
+                    <a href="../html/settings.html#statistics"><span></span></a>
+                </li>
+                <li id="dhcp" class="li-item" tabindex="16">
+                    <a href="../html/settings.html#dhcp"><span></span></a>
+                </li>
+                <li id="dnssetting" class="li-item" tabindex="17">
+                    <a href="../html/settings.html#dnssetting"><span></span></a>
+                </li>
+                <li id="vpn" class="li-item" tabindex="18">
+                    <a href="../html/settings.html#vpn"><span style="margin-left: 0"></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="wireless">
+            <span class="ul-normal" tabindex="18">
+                <img class="leftmenu-img" src="../images/wifi.png" alt=""/>
+                <span class="label-span" id="label-wireless"></span>
+            </span>
+            <ul class="hide">
+                <!-- pageTitle[4] = [ws, wa, wmf, wps]，所以 wps 必须排最后 -->
+                <li id="wlansettings" class="li-item" tabindex="19">
+                    <a href="../html/settings.html#wlansettings"><span></span></a>
+                </li>
+                <li id="wifiadvanced" class="li-item" tabindex="20">
+                    <a href="../html/settings.html#wifiadvanced"><span></span></a>
+                </li>
+                <li id="wlanmacfilter" class="li-item" tabindex="21">
+                    <a href="../html/settings.html#wlanmacfilter"><span></span></a>
+                </li>
+                <li id="wps" class="li-item" tabindex="22">
+                    <a href="../html/settings.html#wps"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="voice">
+            <span class="ul-normal" tabindex="23">
+                <img class="leftmenu-img" src="../images/voice.png" alt=""/>
+                <span class="label-span" id="label-voice"></span>
+            </span>
+            <ul class="hide">
+                <li id="phonesettings" class="li-item" tabindex="24">
+                    <a href="../html/settings.html#phonesettings"><span></span></a>
+                </li>
+                <li id="sipserver" class="li-item" tabindex="25">
+                    <a href="../html/settings.html#sipserver"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="features">
+            <span class="ul-normal" tabindex="26">
+                <img class="leftmenu-img" src="../images/feature.png" alt=""/>
+                <span class="label-span" id="label-features"></span>
+            </span>
+            <ul class="hide">
+                <li id="macfilter" class="li-item" tabindex="27">
+                    <a href="../html/settings.html#macfilter"><span></span></a>
+                </li>
+                <li id="ipfilter" class="li-item" tabindex="28">
+                    <a href="../html/settings.html#ipfilter"><span></span></a>
+                </li>
+                <li id="portforwarding" class="li-item" tabindex="29">
+                    <a href="../html/settings.html#portforwarding"><span></span></a>
+                </li>
+                <li id="dmzsettings" class="li-item" tabindex="30">
+                    <a href="../html/settings.html#dmzsettings"><span></span></a>
+                </li>
+                <li id="diagnosis" class="li-item" tabindex="31">
+                    <a href="../html/settings.html#diagnosis"><span></span></a>
+                </li>
+                <li id="wanping" class="li-item" tabindex="32">
+                    <a href="../html/settings.html#wanping"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <!-- ===== 分组：软件（新增）。顺序必须与 config.xml 的 <settings> 子节点顺序一致，
+             因为 common.js 的 leftmenuTitle / pageTitle 是按索引取的 ===== -->
+        <li id="software">
+            <span class="ul-normal" tabindex="45">
+                <img class="leftmenu-img" src="../images/software.png" alt=""/>
+                <span class="label-span" id="label-software"></span>
+            </span>
+            <ul class="hide">
+                <li id="pkgmgr" class="li-item" tabindex="30">
+                    <a href="../html/settings.html#pkgmgr"><span></span></a>
+                </li>
+                <li id="reportmgr" class="li-item" tabindex="46">
+                    <a href="../html/settings.html#reportmgr"><span></span></a>
+                </li>
+                <li id="cmddebug" class="li-item" tabindex="48">
+                    <a href="../html/settings.html#cmddebug"><span></span></a>
+                </li>
+                <li id="wallpaper" class="li-item" tabindex="53">
+                    <a href="../html/settings.html#wallpaper"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="hardware">
+            <span class="ul-normal" tabindex="51">
+                <img class="leftmenu-img" src="../images/hardware.png" alt=""/>
+                <span class="label-span" id="label-hardware"></span>
+            </span>
+            <ul class="hide">
+                <li id="chargecontrol" class="li-item" tabindex="52">
+                    <a href="../html/settings.html#chargecontrol"><span></span></a>
+                </li>
+                <li id="powermanage" class="li-item" tabindex="49">
+                    <a href="../html/settings.html#powermanage"><span></span></a>
+                </li>
+                <li id="ledmanage" class="li-item" tabindex="50">
+                    <a href="../html/settings.html#ledmanage"><span></span></a>
+                </li>
+            </ul>
+        </li>
+        <li id="management">
+            <span class="ul-normal" tabindex="35">
+                <img class="leftmenu-img" src="../images/management.png" alt=""/>
+                <span class="label-span" id="label-management"></span>
+            </span>
+            <ul class="hide">
+                <li id="sntp" class="li-item" tabindex="36">
+                    <a href="../html/settings.html#sntp"><span></span></a>
+                </li>
+                <li id="deviceinfo" class="li-item" tabindex="37">
+                    <a href="../html/settings.html#deviceinfo"><span></span></a>
+                </li>
+                <li id="systemlog" class="li-item" tabindex="39">
+                    <a href="../html/settings.html#systemlog"><span></span></a>
+                </li>
+                <li id="upgrade" class="li-item" tabindex="42">
+                    <a href="../html/settings.html#upgrade"><span></span></a>
+                </li>
+                <li id="systemadmin" class="li-item" tabindex="40">
+                    <a href="../html/settings.html#systemadmin"><span></span></a>
+                </li>
+                <li id="backuprestore" class="li-item" tabindex="41">
+                    <a href="../html/settings.html#backuprestore"><span></span></a>
+                </li>
+                <li id="rebootreset" class="li-item" tabindex="43">
+                    <a href="../html/settings.html#rebootreset"><span></span></a>
+                </li>
+                <li id="cwmpsettings" class="li-item" tabindex="44">
+                    <a href="../html/settings.html#cwmpsettings"><span></span></a>
+                </li>
+            </ul>
+        </li>
+    </ul>
+</div>

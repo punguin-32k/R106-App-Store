@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8" ?>
+<config>
+    <title>5G MOBILE WIFI</title>
+    <logo_text>5G MiFi</logo_text>
+    <default_language>zh_cn</default_language>
+    <maxnumber_menu>3</maxnumber_menu>
+    <ipv6>1</ipv6>
+    <encrypt>0</encrypt>
+    <battery_enabled>1</battery_enabled>
+    <!--  1:esim 2: sim and esim -->
+    <sim_esim_support>2</sim_esim_support>
+    <menu>
+        <home>home</home>
+        <shortmessage>1</shortmessage>
+        <settings>
+            <home>
+                <switch>1</switch>
+                <status>1</status>
+            </home>
+            <sms>
+                <switch>1</switch>
+                <shortmessage>1</shortmessage>
+            </sms>
+            <mobilenetwork>
+                <switch>1</switch>
+                <mobileconnection>1</mobileconnection>
+                <cardmode>1</cardmode>
+                <profilemanagement>1</profilemanagement>
+                <networksetting>1</networksetting>
+                <bandpass>1</bandpass>
+                <rfparamters>1</rfparamters>
+                <pinmanagement>0</pinmanagement>
+                <NR5GConfiguration>1</NR5GConfiguration>
+            </mobilenetwork>
+            <internet>
+                <switch>1</switch>
+                <ethernet>0</ethernet>
+                <statistics>1</statistics>
+                <dhcp>1</dhcp>
+                <dnssetting>1</dnssetting>
+                <vpn>1</vpn>
+            </internet>
+            <wireless>
+                <switch>1</switch>
+                <wlansettings>1</wlansettings>
+                <wifiadvanced>1</wifiadvanced>
+                <wlanmacfilter>1</wlanmacfilter>
+                <wps>1</wps>
+            </wireless>
+            <voice>
+                <switch>0</switch>
+                <phonesettings>0</phonesettings>
+                <sipserver>0</sipserver>
+            </voice>
+            <features>
+                <switch>1</switch>
+                <macfilter>1</macfilter>
+                <ipfilter>1</ipfilter>
+                <portforwarding>1</portforwarding>
+                <dmzsettings>1</dmzsettings>
+                <diagnosis>1</diagnosis>
+                <wanping>0</wanping>
+            </features>
+            <!-- 分组"软件"：设备上报管理。位置在"安全(features)"与"系统(management)"之间。
+                 ★ common.js 的 leftmenuTitle / pageTitle 是按本文件的<b>子节点顺序</b>取索引的，
+                   这里挪动位置就必须同步改那两个数组，否则整排菜单文案全串位。 -->
+            <software>
+                <switch>1</switch>
+                <pkgmgr>1</pkgmgr>
+                <reportmgr>1</reportmgr>
+                <cmddebug>1</cmddebug>
+                <wallpaper>1</wallpaper>
+            </software>
+            <hardware>
+                <switch>1</switch>
+                <chargecontrol>1</chargecontrol>
+                <powermanage>1</powermanage>
+                <ledmanage>1</ledmanage>
+            </hardware>
+            <management>
+                <switch>1</switch>
+                <sntp>1</sntp>
+                <deviceinfo>1</deviceinfo>
+                <systemlog>1</systemlog>
+                <upgrade>1</upgrade>
+                <systemadmin>1</systemadmin>
+                <backuprestore>1</backuprestore>
+                <rebootreset>1</rebootreset>
+                <cwmpsettings>0</cwmpsettings>
+            </management>
+        </settings>
+    </menu>
+    <cwmp_left_menu>0</cwmp_left_menu>
+</config>

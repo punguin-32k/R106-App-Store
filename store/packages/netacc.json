@@ -2,7 +2,7 @@
   "schema": 1,
   "id": "netacc",
   "name": "网络加速",
-  "summary": "sing-box TCP 分流：国内直连、国外走节点，支持 anytls 订阅",
+  "summary": "sing-box TCP 分流：订阅管理 / 节点切换 / 延迟测速 / 全局与规则模式",
   "description": "sing-box 分流（演示）",
   "category": "network",
   "arch": "aarch64",
@@ -12,10 +12,10 @@
     {
       "ver": "1.0.0",
       "date": "2026-12-13",
-      "size": 6366,
-      "sha256": "7bc1ee1c50f24247dd96c1e110968579e126e223947afc96890e9cf72e9d3e7e",
+      "size": 23690,
+      "sha256": "aaae07c4ecf89370ca5b4db9e6ab5e380dfcc214b9ef833aae065dcc4841e59f",
       "path": "packages/netacc/netacc-1.0.0.zip",
-      "notes": "首个版本：sing-box TCP 分流 + anytls 订阅（sing-box 由安装脚本从 vendor/ 拉取）",
+      "notes": "订阅管理 + 节点切换 + 延迟测速（页面随包安装）",
       "channel": "stable"
     }
   ],

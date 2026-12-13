@@ -1,0 +1,261 @@
+<div class="content-box" id="content_right">
+    <div class="main-content">
+        <style>
+
+            .main-content .layui-table > div.ac-row-block { display: block !important; padding: 12px 0; }
+            .main-content .layui-table > div.ac-row-block > .content_label {
+                flex: none !important; width: auto !important; margin: 0 0 8px 0; font-weight: 700;
+            }
+            .main-content .layui-table > div.ac-row-block > .content_option {
+                flex: none !important; width: 100% !important;
+            }
+
+            .ac-note { font-size: 12px; color: #8a99a8; line-height: 1.7; }
+
+            .main-content .layui-table > div.ac-row-block.ac-hidden { display: none !important; }
+            .ac-stat { font-size: 12px; color: #8a99a8; margin-left: 10px; }            .ac-stat.on { color: #0f375a; }
+
+            .ac-tipbar {
+                background: #f5f8fb; border-left: 3px solid #0f375a; border-radius: 2px;
+                padding: 9px 12px; font-size: 12px; color: #4a5b6b; line-height: 1.75;
+            }
+
+            .ac-switch { position: relative; display: inline-block; width: 46px; height: 26px; vertical-align: middle; }
+            .ac-switch input { opacity: 0; width: 0; height: 0; }
+            .ac-slider { position: absolute; inset: 0; cursor: pointer; background: #cfd8dc; border-radius: 26px; transition: .2s; }
+            .ac-slider:before { content: ""; position: absolute; width: 20px; height: 20px; left: 3px; top: 3px; background: #fff; border-radius: 50%; transition: .2s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+            .ac-switch input:checked + .ac-slider { background: #0f375a; }
+            .ac-switch input:checked + .ac-slider:before { transform: translateX(20px); }
+            .ac-switch input:disabled + .ac-slider { opacity: .45; cursor: not-allowed; }
+
+            .ac-seg { display: inline-flex; border: 1px solid #0f375a; border-radius: 16px; overflow: hidden; vertical-align: middle; }
+            .ac-segbtn {
+                height: 30px; padding: 0 18px; border: 0; background: #fff; color: #0f375a;
+                font-size: 12px; cursor: pointer; outline: none;
+            }
+            .ac-segbtn + .ac-segbtn { border-left: 1px solid #0f375a; }
+            .ac-segbtn.on { background: #0f375a; color: #fff; }
+            .ac-segbtn:disabled { opacity: .5; cursor: not-allowed; }
+            .ac-segnote { font-size: 12px; color: #8a99a8; margin-left: 10px; vertical-align: middle; }
+            @media only screen and (max-width: 720px) {
+                .ac-segbtn { padding: 0 14px; height: 28px; }
+                .ac-segnote { display: block; margin: 6px 0 0 0; }
+            }
+
+            .ac-sub-edit {
+                display: inline-flex; align-items: center; justify-content: center;
+                width: 22px; height: 22px; margin-left: 2px; border-radius: 4px;
+                color: #8a99a8; cursor: pointer; vertical-align: middle;
+                transition: color .15s, background .15s;
+            }
+            .ac-sub-edit:hover { color: #0f375a; background: #eef3f8; }
+            .ac-name-edit {
+                height: 26px; width: 180px; padding: 0 8px; font-size: 12px;
+                border: 1px solid #0f375a; border-radius: 3px; outline: none;
+                vertical-align: middle;
+            }
+            .ac-exp-inline { margin-left: 8px; color: #8a99a8; font-size: 12px; }
+
+            .ac-subs { list-style: none; margin: 0 0 10px 0; padding: 0; }
+            .ac-subs li {
+                display: flex; align-items: center; gap: 10px; padding: 9px 10px;
+                border: 1px solid #e3e8ee; border-radius: 4px; margin-bottom: 8px;
+                cursor: pointer; background: #fff;
+            }
+            .ac-subs li:hover { border-color: #9db4c8; }
+            .ac-subs li.on   { border-color: #0f375a; background: #f4f8fb; }
+            .ac-subs li.pend { border-style: dashed; border-color: #0f375a; }
+            .ac-dot { flex: none; width: 11px; height: 11px; border-radius: 50%; border: 2px solid #0f375a; box-sizing: border-box; }
+            .ac-subs li.on .ac-dot { background: #0f375a; }
+            .ac-sub-main { flex: 1; min-width: 0; }
+            .ac-sub-l1 { display: flex; align-items: center; gap: 8px; }
+            .ac-sub-name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; color: #20303f;
+                overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .ac-sub-del {
+                flex: none; width: 30px; height: 30px; line-height: 28px; text-align: center;
+                font-size: 13px; color: #ef4444; border: 1px solid rgba(239,68,68,.45);
+                border-radius: 50%; box-sizing: border-box;
+            }
+            .ac-sub-del:hover { background: #ef4444; color: #fff; }
+            .ac-sub-l2 { display: flex; align-items: center; gap: 10px; margin-top: 2px; flex-wrap: wrap; row-gap: 2px; }
+            .ac-sub-host { flex: 1; min-width: 0; font-size: 11px; color: #8a99a8;
+                overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .ac-sub-use { flex: none; font-size: 11px; color: #5b6b7b; white-space: nowrap; }
+            .ac-sub-exp { color: #8a99a8; }
+
+            .ac-addrow { display: flex; flex-wrap: wrap; gap: 8px; }
+            .ac-input {
+                height: 40px; box-sizing: border-box; padding: 0 10px;
+                border: 1px solid #8a8a8a; border-radius: 2px; background: #fff;
+                font-size: 13px; color: #20303f; outline: none;
+            }
+            .ac-input:focus { border-color: #0f375a; }
+            .ac-addrow .ac-url  { flex: 1 1 280px; min-width: 0; }
+            .ac-addrow .ac-name { flex: 0 1 150px; min-width: 0; }
+            .ac-addbtn { padding: 0 24px; height: 40px; line-height: 40px; box-sizing: border-box; }
+
+            .ac-groups { border: 1px solid #e3e8ee; border-radius: 4px; overflow: hidden; }
+            .ac-nodebar { display: flex; align-items: center; justify-content: flex-end; gap: 10px; margin-bottom: 8px; }
+            .ac-latbtn { height: 28px; padding: 0 14px; font-size: 12px; }
+            .ac-latauto { height: 28px; padding: 0 12px; font-size: 12px; min-width: 104px; }
+            .ac-node .ac-ms { margin-left: auto; padding-left: 6px; font-size: 11px; font-weight: 400; color: #8a99a8; font-style: normal; }
+            .ac-node .ac-ms.ok  { color: #1a7f37; }
+            .ac-node .ac-ms.mid { color: #b26a00; }
+            .ac-node .ac-ms.bad { color: #c0392b; }
+            .ac-group + .ac-group { border-top: 1px solid #e9eef3; }
+            .ac-ghead {
+                display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 40px;
+                background: #f7f9fb; cursor: pointer; user-select: none; font-size: 13px;
+            }
+            .ac-ghead:hover { background: #f1f5f9; }
+            .ac-ghead .gname { font-weight: 700; color: #20303f; white-space: nowrap; }
+            .ac-ghead .gcnt { font-size: 11px; color: #8a99a8; }
+            .ac-ghead .gsel { margin-left: auto; font-size: 11px; color: #5b6b7b;
+                max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .ac-ghead .garrow { flex: none; color: #8a99a8; transition: transform .15s; }
+            .ac-group.open .garrow { transform: rotate(90deg); }
+            .ac-grid {
+                display: none;
+
+                grid-template-columns: repeat(3, minmax(0, 1fr));
+                gap: 8px; padding: 10px 12px; background: #fff;
+            }
+            .ac-group.open .ac-grid { display: grid; }
+            .ac-node {
+                display: flex; align-items: center; gap: 4px; min-width: 0; height: 34px;
+                padding: 0 8px; border: 1px solid #dfe6ec; border-radius: 4px; background: #fff;
+                font-size: 12px; color: #2b3a47; cursor: pointer; box-sizing: border-box;
+            }
+            .ac-node:hover { border-color: #0f375a; }
+            .ac-node span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+            .ac-node.cur { border-color: #0f375a; background: #eaf1f7; color: #0f375a; font-weight: 700; }
+            .ac-node.cur:before { content: "✓"; flex: none; }
+            .ac-node.pend { border-style: dashed; border-color: #0f375a; background: #f4f8fb; color: #0f375a; }
+            .ac-node.pend:before { content: "✓"; flex: none; }
+
+            .ac-kv { display: flex; gap: 10px; font-size: 13px; line-height: 2; }
+            .ac-k  { flex: 0 0 72px; color: #5b6b7b; }
+            .ac-v  { flex: 1; min-width: 0; color: #20303f; word-break: break-word; }
+            .ac-barline { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
+            .ac-bar { flex: 1; height: 8px; background: #e5eaef; border-radius: 4px; overflow: hidden; }
+            .ac-bar i { display: block; height: 100%; width: 0; background: #22c55e; transition: width .3s; }
+            .ac-bar i.warn { background: #f59e0b; }
+            .ac-bar i.over { background: #ef4444; }
+            .ac-pct { flex: none; font-size: 12px; color: #5b6b7b; white-space: nowrap; }
+            .ac-empty {
+                padding: 12px; text-align: center; font-size: 12px; color: #8a99a8;
+                border: 1px dashed #d5dde5; border-radius: 4px; margin-bottom: 10px;
+            }
+
+            .ac-btn-ghost, .ac-btn-ghost:hover {
+                background: #fff !important; color: #0f375a !important; border: 1px solid #0f375a !important;
+            }
+            .ac-btn-ghost:hover { background: #f4f8fb !important; }
+
+            @media only screen and (max-width: 720px) {
+                .main-content .layui-table > div.ac-row-block { padding: 10px 16px !important; }
+                .main-content .layui-table > div.ac-row-block > .content_label { margin-bottom: 6px !important; }
+                .ac-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 8px; }
+                .ac-node { height: 32px; font-size: 11px; padding: 0 6px; }
+                .ac-addrow .ac-url { flex: 1 1 100%; }
+                .ac-addrow .ac-name { flex: 1 1 auto; }
+                .ac-addbtn { flex: none; padding: 0 18px; }
+                .ac-sub-name { font-size: 12px; }
+                .ac-k { flex: 0 0 64px; }
+                .ac-pct { display: none; }
+            }
+        </style>
+
+        <div cellpadding="0" cellspacing="0" class="layui-table" lay-even lay-skin="nob">
+
+            <div>
+                <div id="acSwStr" class="content_label"></div>
+                <div class="content_option">
+                    <label class="ac-switch">
+                        <input id="acSw" type="checkbox"/>
+                        <span class="ac-slider"></span>
+                    </label>
+                    <span id="acStat" class="ac-stat">--</span>
+                </div>
+            </div>
+
+            <div>
+                <div id="acAutoStr" class="content_label"></div>
+                <div class="content_option">
+                    <label class="ac-switch">
+                        <input id="acAutoSw" type="checkbox"/>
+                        <span class="ac-slider"></span>
+                    </label>
+                    <span id="acAutoNote" class="ac-segnote"></span>
+                </div>
+            </div>
+
+            <div id="acRowMode">
+                <div id="acModeStr" class="content_label"></div>
+                <div class="content_option">
+                    <div class="ac-seg">
+                        <button id="acModeGlobal" type="button" class="ac-segbtn"></button>
+                        <button id="acModeRule" type="button" class="ac-segbtn"></button>
+                    </div>
+                    <span id="acModeNote" class="ac-segnote"></span>
+                </div>
+            </div>
+
+            <div class="ac-row-block" id="acRowTip">
+                <div id="acTip" class="ac-tipbar"></div>
+            </div>
+
+            <div class="ac-row-block" id="acRowSubs">
+                <div id="acSubsStr" class="content_label"></div>
+                <div class="content_option">
+                    <div id="acSubEmpty" class="ac-empty" style="display:none"></div>
+                    <ul id="acSubList" class="ac-subs"></ul>
+                    <div class="ac-addrow">
+                        <input id="acSubUrl" class="ac-input ac-url" type="text" autocomplete="off"/>
+                        <input id="acSubName" class="ac-input ac-name" type="text" autocomplete="off"/>
+                        <input id="acSubAdd" type="button" class="common-btn ac-addbtn"/>
+                    </div>
+                    <div id="acSubHint" class="ac-note" style="display:none;margin-top:8px;"></div>
+                </div>
+            </div>
+
+            <div class="ac-row-block" id="acRowNodes">
+                <div id="acNodeStr" class="content_label"></div>
+                <div class="content_option">
+                    <div id="acNodeNote" class="ac-note" style="display:none;margin-bottom:8px;"></div>
+                    <div class="ac-nodebar">
+                        <span id="acLatNote" class="ac-note"></span>
+                        <input id="acLatAuto" type="button" class="common-btn ac-btn-ghost ac-latauto"/>
+                        <input id="acLatBtn" type="button" class="common-btn ac-btn-ghost ac-latbtn"/>
+                    </div>
+                    <div id="acGroups" class="ac-groups"></div>
+                    <div id="acNodeEmpty" class="ac-empty" style="display:none"></div>
+                </div>
+            </div>
+
+            <div class="ac-row-block" id="acDetRow">
+                <div id="acDetStr" class="content_label"></div>
+                <div class="content_option">
+                    <div class="ac-kv"><span id="acLeftStr" class="ac-k"></span><span id="acLeftV" class="ac-v">--</span></div>
+                    <div class="ac-kv"><span id="acUsedStr" class="ac-k"></span><span id="acUsedV" class="ac-v">--</span></div>
+                    <div class="ac-kv"><span id="acExpStr" class="ac-k"></span><span id="acExpV" class="ac-v">--</span></div>
+                    <div class="ac-barline" id="acBarLine">
+                        <div class="ac-bar"><i id="acBar"></i></div>
+                        <span id="acBarPct" class="ac-pct"></span>
+                    </div>
+                    <div id="acDetNote" class="ac-note" style="margin-top:6px;"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="btn-area">
+            <input id="acRefresh" type="button" class="common-btn ac-btn-ghost"/>
+            <input id="apply" type="button" class="common-btn"/>
+        </div>
+    </div>
+
+    <script type="text/javascript" src="../js/accel.js?v=13"></script>
+    <script>
+        accelInitPage();
+    </script>
+</div>

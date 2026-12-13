@@ -1,383 +1,710 @@
 #!/bin/sh
-# ============================================================================
-#  accelctl —— R106 网络加速（sing-box，TCP 分流）
-#
-#  设计前提（R106 / SRM810 实际能力）：
-#    · 内核没有 /dev/net/tun → **不能用 tun 模式**，只能 redirect
-#    · iptables 1.6.2，有 REDIRECT、没有 TPROXY、没有 ipset
-#    · 所以：TCP 用 REDIRECT 转给 sing-box；UDP/QUIC 直接 REJECT，
-#      逼应用回落到 TCP（不然浏览器走 QUIC 就绕过了代理）
-#
-#  文件布局：
-#    /mnt/data/netacc/sing-box.gz      二进制（压缩，7.9MB）
-#    /mnt/data/netacc/chnroute.txt.gz  国内 IP 段
-#    /mnt/data/netacc/sub.txt          订阅（节点列表，clash 风格）
-#    /mnt/data/netacc/config.json      生成的 sing-box 配置
-#    /var/volatile/netacc/sing-box     运行时解压出来的二进制（tmpfs）
-#
-#  用法：
-#    accelctl start|stop|restart|status|reload
-#    accelctl setsb|setsub <file>|setmode global|rule|setnode <n>|setauto on|off
-# ============================================================================
 
-BASE=/mnt/data/netacc
-RUN=/var/volatile/netacc
-BIN=$RUN/sing-box
+BASE=/mnt/userdata/netacc
+SUBS=$BASE/subs
+BIN=/var/volatile/netacc/sing-box
+BIN_GZ=$BASE/sing-box.gz
+BIN_STAGE=/mnt/data/netacc/sing-box.gz
 CFG=$BASE/config.json
-PIDF=$RUN/accel.pid
-LOGF=$RUN/accel.log
-SUB=$BASE/sub.txt
-CHN=$BASE/chnroute.txt
-MODE=$BASE/mode          # global | rule
-NODE=$BASE/current_node
-AUTO=$BASE/autostart
+PIDF=/var/run/accel.pid
+LOGF=/var/run/accel.log
+LATF=$BASE/latency.txt
+LATLOCK=/var/run/accel.lat.running
+LATIV=$BASE/lat_interval
+LATLAST=$BASE/lat_last
+
 PORT_REDIR=7892
 PORT_SOCKS=7891
 CHAIN_NAT=ACCEL_NAT
 CHAIN_FLT=ACCEL_FLT
 
-log() { echo "$(date '+%F %T') accelctl: $*" >> "$LOGF" 2>/dev/null; }
+log() { echo "$(date '+%F %T') accelctl: $*" >> /mnt/data/meig/etc/svc/accel.log 2>/dev/null; }
 
-say() { printf '%s\n' "$1"; }
+if [ ! -f "$BIN_GZ" ] && [ -f "$BIN_STAGE" ]; then
+    mkdir -p "$BASE"
+    cp -f "$BIN_STAGE" "$BIN_GZ" && chmod 644 "$BIN_GZ" && rm -f "$BIN_STAGE"
+    rmdir /mnt/data/netacc 2>/dev/null
+    log "bootstrap: sing-box.gz 已挪到 $BIN_GZ"
+fi
 
-# ---------------------------------------------------------------- 准备二进制
+CHN=$BASE/chnroute.txt
+CHN_GZ=$BASE/chnroute.txt.gz
+CHN_STAGE=/mnt/data/netacc/chnroute.txt.gz
+if [ ! -s "$CHN" ] && [ -s "$CHN_GZ" ]; then
+    gunzip -c "$CHN_GZ" > "$CHN" 2>/dev/null
+fi
+if [ ! -s "$CHN_GZ" ] && [ -s "$CHN_STAGE" ]; then
+    cp -f "$CHN_STAGE" "$CHN_GZ" 2>/dev/null && chmod 644 "$CHN_GZ" 2>/dev/null
+    rm -f "$CHN_STAGE" 2>/dev/null
+    gunzip -c "$CHN_GZ" > "$CHN" 2>/dev/null
+fi
+[ -s "$CHN" ] || log "rule: chnroute 缺失（规则模式会自动退化为全局）"
 
-prepare_bin() {
+MODE_FILE=$BASE/mode
+AUTO_FILE=$BASE/autostart
+get_mode() {
+    m=$(cat "$MODE_FILE" 2>/dev/null)
+    [ "$m" = "rule" ] || m="global"
+    echo "$m"
+}
+get_auto() {
+    a=$(cat "$AUTO_FILE" 2>/dev/null)
+    [ "$a" = "1" ] || a=0
+    echo "$a"
+}
+
+mkdir -p "$SUBS" 2>/dev/null
+if [ ! -f "$SUBS/1.url" ] && [ -s "$BASE/sub.url" ]; then
+    mv -f "$BASE/sub.url"  "$SUBS/1.url"  2>/dev/null
+    [ -s "$BASE/sub.yaml" ]      && mv -f "$BASE/sub.yaml"      "$SUBS/1.yaml"      2>/dev/null
+    [ -s "$BASE/nodes.txt" ]     && cp -f "$BASE/nodes.txt"     "$SUBS/1.nodes.txt" 2>/dev/null
+    [ -s "$BASE/current_node" ]  && cp -f "$BASE/current_node"  "$SUBS/1.cur"       2>/dev/null
+    echo 1 > "$BASE/current_sub" 2>/dev/null
+    log "migrate: 旧单订阅已迁移为订阅 1"
+fi
+
+CS=$(cat "$BASE/current_sub" 2>/dev/null)
+case "$CS" in ''|*[!0-9]*) CS=0 ;; esac
+[ "$CS" != "0" ] && [ ! -f "$SUBS/$CS.url" ] && CS=0
+SUB=$BASE/sub.yaml
+[ "$CS" != "0" ] && SUB="$SUBS/$CS.yaml"
+
+bin_prepare() {
     [ -x "$BIN" ] && return 0
-    [ -s "$BASE/sing-box.gz" ] || { say "缺少 sing-box.gz"; return 1; }
-    mkdir -p "$RUN"
-    gunzip -c "$BASE/sing-box.gz" > "$BIN.tmp" 2>/dev/null || { rm -f "$BIN.tmp"; say "解压失败"; return 1; }
-    chmod 755 "$BIN.tmp" && mv -f "$BIN.tmp" "$BIN" || return 1
-    log "binary ready: $BIN"
+    [ -f "$BIN_GZ" ] || { log "prepare: $BIN_GZ 不存在"; return 1; }
+    mkdir -p /var/volatile/netacc
+    gunzip -c "$BIN_GZ" > "$BIN" 2>/dev/null || { rm -f "$BIN"; return 1; }
+    chmod 755 "$BIN"
+    log "prepare: 已解压到 $BIN ($(wc -c < "$BIN") 字节)"
+    return 0
+}
+bin_cleanup() {
+    rm -f "$BIN" 2>/dev/null
+    rmdir /var/volatile/netacc 2>/dev/null
+}
+
+ipcs_up() { netstat -ltn 2>/dev/null | grep -q ":$1 "; }
+
+is_running() {
+    [ -s "$PIDF" ] || return 1
+    p=$(cat "$PIDF" 2>/dev/null)
+    case "$p" in ''|*[!0-9]*) return 1 ;; esac
+    [ -r "/proc/$p/cmdline" ] || return 1
+    grep -q sing-box "/proc/$p/cmdline" 2>/dev/null || return 1
     return 0
 }
 
-prepare_rule() {
-    [ -s "$CHN" ] && return 0
-    [ -s "$BASE/chnroute.txt.gz" ] || return 0
-    gunzip -c "$BASE/chnroute.txt.gz" > "$CHN.tmp" 2>/dev/null && mv -f "$CHN.tmp" "$CHN"
-}
+rules_add() {
+    rules_del
 
-get_mode()  { cat "$MODE" 2>/dev/null || echo rule; }
-get_node()  { cat "$NODE" 2>/dev/null || echo 1; }
-get_auto()  { cat "$AUTO" 2>/dev/null || echo off; }
-
-# ---------------------------------------------------------------- 生成配置
-
-# 订阅格式（每行一个节点，clash 风格）：
-#   - {name: 'HK01', type: anytls, server: 1.2.3.4, port: 443, password: xxx, sni: a.com}
-DRULE='"domain_suffix":[".cn","com.cn","net.cn","org.cn","gov.cn","edu.cn",'\
-'"baidu.com","bdstatic.com","qq.com","gtimg.com","qpic.cn","tencent.com","weixin.qq.com",'\
-'"taobao.com","tmall.com","alipay.com","aliyun.com","jd.com","bilibili.com","hdslb.com",'\
-'"douyin.com","bytedance.com","kuaishou.com","xiaomi.com","mi.com","huawei.com","163.com",'\
-'"126.com","netease.com","sina.com.cn","weibo.com","sohu.com","zhihu.com","meituan.com",'\
-'"12306.cn","pinduoduo.com","csdn.net","gitee.com","wps.cn","xunlei.com","mihoyo.com"]'
-
-gen_config() {
-    m=$(get_mode)
-    [ "$m" = rule ] && [ ! -s "$CHN" ] && m=global
-    cur=$(get_node)
-
-    awk -v CUR="$cur" -v MODE="$m" -v CHN="$CHN" -v DRULE="$DRULE" '
-    BEGIN {
-        print "{"
-        print "  \"log\": {\"level\": \"warn\", \"output\": \"/var/volatile/netacc/singbox.log\"},"
-        print "  \"inbounds\": ["
-        print "    {\"type\": \"redirect\", \"tag\": \"redir-in\", \"listen\": \"0.0.0.0\", \"listen_port\": 7892},"
-        print "    {\"type\": \"socks\", \"tag\": \"socks-in\", \"listen\": \"127.0.0.1\", \"listen_port\": 7891}"
-        print "  ],"
-        print "  \"outbounds\": ["
-        first = 1; n = 0
-    }
-    /^[ \t]*- \{/ && /type: *(anytls|trojan)/ {
-        name=""; srv=""; port=""; pwd=""; sni=""; typ=""
-        if (match($0, /name: *'"'"'[^'"'"']*'"'"'/)) { name=substr($0,RSTART,RLENGTH); sub(/name: *'"'"'/,"",name); sub(/'"'"'$/,"",name) }
-        if (match($0, /name: *[^,]+/))      { if (name == "") { name=substr($0,RSTART,RLENGTH); sub(/name: */,"",name) } }
-        if (match($0, /server: *[^,}]+/))   { srv=substr($0,RSTART,RLENGTH);  sub(/server: */,"",srv) }
-        if (match($0, /port: *[0-9]+/))     { port=substr($0,RSTART,RLENGTH); sub(/port: */,"",port) }
-        if (match($0, /password: *[^,}]+/)) { pwd=substr($0,RSTART,RLENGTH);  sub(/password: */,"",pwd) }
-        if (match($0, /sni: *[^,}]+/))      { sni=substr($0,RSTART,RLENGTH);  sub(/sni: */,"",sni) }
-        if (match($0, /type: *anytls/))     typ="anytls"
-        else if (match($0, /type: *trojan/)) typ="trojan"
-        if (srv == "" || port == "" || pwd == "") next
-        if (name ~ /流量|到期|距离|剩余/) next
-        n++
-        if (n > 150) next
-        if (!first) printf ",\n"
-        first = 0
-        if (typ == "trojan")
-            printf "    {\"type\": \"trojan\", \"tag\": \"n%d\", \"server\": \"%s\", \"server_port\": %s, \"password\": \"%s\", \"tls\": {\"enabled\": true, \"server_name\": \"%s\", \"insecure\": true}}", n, srv, port, pwd, (sni == "" ? srv : sni)
-        else
-            printf "    {\"type\": \"anytls\", \"tag\": \"n%d\", \"server\": \"%s\", \"server_port\": %s, \"password\": \"%s\", \"tls\": {\"enabled\": true, \"server_name\": \"%s\", \"insecure\": true}}", n, srv, port, pwd, (sni == "" ? srv : sni)
-    }
-    END {
-        if (n == 0) { print "  ],"; print "  \"route\": {\"final\": \"direct\"}"; print "}"; exit }
-        print "  ,{\"type\": \"direct\", \"tag\": \"direct\"}"
-        print "  ],"
-        if (MODE == "rule") {
-            printf "  \"route\": {\"rules\": ["
-            printf "{\"action\": \"sniff\"},"
-            printf "{\"protocol\": \"dns\", \"outbound\": \"direct\"},"
-            printf "{%s, \"outbound\": \"direct\"},", DRULE
-            printf "{\"ip_cidr\": ["
-            c = 0
-            while ((getline ln < CHN) > 0) {
-                if (ln !~ /^[0-9]/) continue
-                if (c) printf ","
-                c = 1
-                printf "\"%s\"", ln
-            }
-            close(CHN)
-            printf "], \"outbound\": \"direct\"}], \"final\": \"n%d\"}", CUR
-        } else {
-            printf "  \"route\": {\"final\": \"n%d\"}", CUR
-        }
-        print "}"
-    }' "$SUB" > "$CFG.tmp" 2>/dev/null
-
-    if [ ! -s "$CFG.tmp" ]; then rm -f "$CFG.tmp"; say "配置生成失败"; return 1; fi
-    if ! grep -qE '"type": "(anytls|trojan)"' "$CFG.tmp"; then
-        rm -f "$CFG.tmp"
-        say "订阅里没有可用节点（anytls/trojan）"
-        return 1
-    fi
-    mv -f "$CFG.tmp" "$CFG"
-    return 0
-}
-
-# ---------------------------------------------------------------- iptables
-
-add_rules() {
     iptables -t nat -N $CHAIN_NAT 2>/dev/null
-    for a in 0.0.0.0/8 10.0.0.0/8 127.0.0.0/8 169.254.0.0/16 172.16.0.0/12 \
-             192.168.0.0/16 224.0.0.0/4 240.0.0.0/4; do
-        iptables -t nat -C $CHAIN_NAT -d "$a" -j RETURN 2>/dev/null || \
-            iptables -t nat -A $CHAIN_NAT -d "$a" -j RETURN
+
+    local_ip_list=$(ip -4 -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1)
+    for a in $local_ip_list; do
+        iptables -t nat -A $CHAIN_NAT -d "$a" -j RETURN
     done
-    iptables -t nat -C $CHAIN_NAT -p tcp -j REDIRECT --to-ports $PORT_REDIR 2>/dev/null || \
-        iptables -t nat -A $CHAIN_NAT -p tcp -j REDIRECT --to-ports $PORT_REDIR
 
-    # 只接管 LAN 侧进来的 TCP。
-    # ★ 按「接口 + 源网段」匹配，而不是只按接口：这样路由器自己发出的包
-    #   （源地址是 LAN 口 IP）不会被拦，避免自环。
-    self_ip=$(lan_ip)
-    for i in wlan0 sipa_eth0 usb0 tether; do
-        [ -e "/sys/class/net/$i" ] || continue
-        net=$(lan_net "$i")
-        if [ -n "$net" ]; then
-            iptables -t nat -C PREROUTING -i "$i" -s "$net" -p tcp -j $CHAIN_NAT 2>/dev/null || \
-                iptables -t nat -I PREROUTING 1 -i "$i" -s "$net" -p tcp -j $CHAIN_NAT
-        else
-            iptables -t nat -C PREROUTING -i "$i" -p tcp -j $CHAIN_NAT 2>/dev/null || \
-                iptables -t nat -I PREROUTING 1 -i "$i" -p tcp -j $CHAIN_NAT
-        fi
-    done
-    # 路由器自己的地址永远放行
-    [ -n "$self_ip" ] && {
-        iptables -t nat -C $CHAIN_NAT -s "$self_ip" -j RETURN 2>/dev/null || \
-            iptables -t nat -I $CHAIN_NAT 1 -s "$self_ip" -j RETURN
-    }
+    iptables -t nat -A $CHAIN_NAT -d 192.168.0.0/16 -j RETURN
+    iptables -t nat -A $CHAIN_NAT -d 10.0.0.0/8    -j RETURN
+    iptables -t nat -A $CHAIN_NAT -d 172.16.0.0/12 -j RETURN
+    iptables -t nat -A $CHAIN_NAT -d 127.0.0.0/8   -j RETURN
 
-    # ★ 不做 OUTPUT 重定向：iptables 会把 sing-box 自己的出站再转回来，
-    #   形成自环，几下就把 fd 打满（实测 "accept4: too many open files"）。
-    #   要代理路由器本机流量，得给 sing-box 单独 uid 再用 -m owner 排除，
-    #   或者上 cgroup 匹配 —— 都超出 v1 的范围，先只代理 LAN 侧。
+    iptables -t nat -A $CHAIN_NAT -p tcp -j REDIRECT --to-ports $PORT_REDIR
+    iptables -t nat -I PREROUTING 1 -j $CHAIN_NAT
 
-    # 只代理 TCP → 把 QUIC(UDP/443) 掐掉，逼浏览器回落 TCP
     iptables -N $CHAIN_FLT 2>/dev/null
-    iptables -C $CHAIN_FLT -p udp --dport 443 -j REJECT 2>/dev/null || \
-        iptables -A $CHAIN_FLT -p udp --dport 443 -j REJECT
-    iptables -C FORWARD -j $CHAIN_FLT 2>/dev/null || \
-        iptables -I FORWARD 1 -j $CHAIN_FLT
+    iptables -A $CHAIN_FLT -p udp --dport 443 -j REJECT
+    iptables -I FORWARD 1 -j $CHAIN_FLT
 
-    log "iptables: rules added"
+    # ★ R106 上不接管 OUTPUT：sing-box 自己的出站会被再转回 7892，形成自环，
+    #   几秒就把 fd 打满（实测 "accept4: too many open files"）。
+    #   要代理路由器本机，得给 sing-box 单独 uid + (-m owner) 排除，超出 v1 范围。
+    if [ "$(cat $BASE/self_proxy 2>/dev/null)" = "1" ]; then
+        log "start: self_proxy=1 已忽略（R106 只代理 LAN 侧）"
+    fi
+    log "start: iptables 规则已加 (redir=$PORT_REDIR)"
 }
 
-del_rules() {
-    while iptables -t nat -D PREROUTING -j $CHAIN_NAT 2>/dev/null; do :; done
-    for i in wlan0 sipa_eth0 usb0 tether; do
-        while iptables -t nat -D PREROUTING -i "$i" -p tcp -j $CHAIN_NAT 2>/dev/null; do :; done
-        net=$(lan_net "$i")
-        [ -n "$net" ] && while iptables -t nat -D PREROUTING -i "$i" -s "$net" -p tcp -j $CHAIN_NAT 2>/dev/null; do :; done
+rules_del() {
+    for c in PREROUTING; do
+        while iptables -t nat -D $c -j $CHAIN_NAT 2>/dev/null; do :; done
     done
-    while iptables -t nat -D OUTPUT -p tcp -j $CHAIN_NAT 2>/dev/null; do :; done
+    while iptables -t nat -D OUTPUT -j $CHAIN_NAT 2>/dev/null; do :; done
     while iptables -D FORWARD -j $CHAIN_FLT 2>/dev/null; do :; done
     iptables -t nat -F $CHAIN_NAT 2>/dev/null
     iptables -t nat -X $CHAIN_NAT 2>/dev/null
     iptables -F $CHAIN_FLT 2>/dev/null
     iptables -X $CHAIN_FLT 2>/dev/null
-    log "iptables: rules removed"
 }
 
-# 取某个接口的 IPv4 网段（如 192.168.1.0/24）
-lan_net() {
-    ip -4 addr show "$1" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\/\([0-9]*\)\).*/\1/p' | head -n 1
+rules_count() {
+    n=0
+    c=$(iptables -t nat -L PREROUTING -n 2>/dev/null | grep -c $CHAIN_NAT)
+    [ "${c:-0}" != "0" ] && n=$((n+1))
+    c=$(iptables -t nat -L OUTPUT -n 2>/dev/null | grep -c $CHAIN_NAT)
+    [ "${c:-0}" != "0" ] && n=$((n+1))
+    c=$(iptables -L FORWARD -n 2>/dev/null | grep -c $CHAIN_FLT)
+    [ "${c:-0}" != "0" ] && n=$((n+1))
+    echo $n
 }
 
-# 取 LAN 口自己的 IP（默认取 192.168.1.1）
-lan_ip() {
-    ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1
-}
+do_start_worker() {
+    trap 'rm -f /var/run/accel.starting' EXIT
+    bin_prepare || { log "start: binary prepare failed"; echo '{"retcode":1,"msg":"binary missing"}'; return 1; }
+    [ -s "$CFG" ] || { echo '{"retcode":1,"msg":"config missing"}'; return 1; }
 
-has_rules() {
-    iptables -t nat -L PREROUTING -n 2>/dev/null | grep -q $CHAIN_NAT
-}
+    if [ "$ACCEL_SKIP_CHECK" = "1" ]; then
+        log "start: boot 路径跳过 config check"
+    else
+    chk_ok=0
+    if [ -f "$CFG.ok" ] && [ "$(md5sum "$CFG" 2>/dev/null | awk '{print $1}')" = "$(cat "$CFG.ok" 2>/dev/null)" ]; then
+        chk_ok=1
+    fi
+    if [ "$chk_ok" != "1" ]; then
+        if ! "$BIN" check -c "$CFG" >/dev/null 2>&1; then
+            if [ "$(get_mode)" = "rule" ]; then
+                log "start: rule 配置自检失败，回退 global 重试"
+                printf 'global' > "$MODE_FILE"
+                do_setsb >/dev/null 2>&1
+            fi
+            if ! "$BIN" check -c "$CFG" >/dev/null 2>&1; then
+                log "start: config check FAILED"
+                echo '{"retcode":1,"msg":"config check failed"}'; return 1
+            fi
+        fi
+        md5sum "$CFG" 2>/dev/null | awk '{print $1}' > "$CFG.ok"
+    fi
+    fi
 
-# ---------------------------------------------------------------- 启停
+    rm -f "$PIDF"
+    setsid "$BIN" run -c "$CFG" < /dev/null > "$LOGF" 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    pid=$!
+    echo "$pid" > "$PIDF"
 
-is_running() {
-    [ -s "$PIDF" ] || return 1
-    pid=$(cat "$PIDF")
-    [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+    rules_add
+    log "start: OK pid=$pid"
+    echo "{\"retcode\":0,\"pid\":$pid}"
 }
 
 do_start() {
-    if is_running; then say "已在运行（pid $(cat "$PIDF")）"; return 0; fi
-    prepare_bin || return 1
-    prepare_rule
-    [ -s "$SUB" ] || { say "还没有订阅：先 accelctl setsub <文件>"; return 1; }
-    gen_config || return 1
-
-    mkdir -p "$RUN"
-    # 默认 nofile 只有 1024，代理并发一高就 "too many open files"
     ulimit -n 65535 2>/dev/null || ulimit -n 8192 2>/dev/null || true
-    "$BIN" run -c "$CFG" >/dev/null 2>&1 &
-    pid=$!
-    echo "$pid" > "$PIDF"
-    sleep 2
-    if ! kill -0 "$pid" 2>/dev/null; then
-        say "sing-box 启动失败，看 $RUN/singbox.log"
-        tail -n 5 "$RUN/singbox.log" 2>/dev/null
-        rm -f "$PIDF"
-        return 1
+    if is_running; then echo '{"retcode":0,"msg":"already running"}'; return 0; fi
+    if [ ! -s "$CFG" ] || [ ! -s "$BASE/nodes.txt" ]; then
+        log "start: 拒绝 —— 没有订阅配置"
+        echo '{"retcode":1,"msg":"no subscription"}'; return 1
     fi
-    add_rules
-    log "started pid=$pid mode=$(get_mode) node=$(get_node)"
-    say "已启动（pid $pid，模式 $(get_mode)，节点 $(get_node)）"
-    return 0
+    if [ -f /var/run/accel.starting ]; then echo '{"retcode":0,"msg":"starting"}'; return 0; fi
+    : > /var/run/accel.starting
+    setsid /usr/bin/accelctl.sh _worker < /dev/null > /var/run/accel.worker.log 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    log "start: 已派发后台启动"
+    echo '{"retcode":0,"msg":"starting"}'
 }
 
 do_stop() {
-    del_rules
+    rules_del
     if is_running; then
-        kill "$(cat "$PIDF")" 2>/dev/null
+        p=$(cat "$PIDF" 2>/dev/null)
+        kill "$p" 2>/dev/null
         sleep 1
-        kill -9 "$(cat "$PIDF")" 2>/dev/null
+        kill -9 "$p" 2>/dev/null
+        log "stop: killed $p"
     fi
-    rm -f "$PIDF"
-    log "stopped"
-    say "已停止"
+    rm -f "$PIDF" /var/run/accel.starting
+    bin_cleanup
+    echo '{"retcode":0,"msg":"stopped"}'
+}
+
+do_latstart() {
+    [ -f "$LATLOCK" ] && { echo '{"retcode":0,"msg":"testing"}'; return 0; }
+    [ -s "$CFG" ] || { echo '{"retcode":1,"msg":"no config"}'; return 1; }
+    : > "$LATLOCK"
+    date +%s > "$LATLAST" 2>/dev/null
+    setsid /usr/bin/accelctl.sh _lat < /dev/null > /dev/null 2>&1 3>&- 4>&- 5>&- 6>&- 7>&- 8>&- 9>&- &
+    echo '{"retcode":0,"msg":"testing"}'
+}
+
+do_latworker() {
+    trap 'rm -f "$LATLOCK"' EXIT
+    : > "$LATF.tmp"
+    awk '
+    /"type":"anytls"/ {
+        tag=""; srv=""; prt="";
+        if (match($0, /"tag":"n[0-9]+"/))            tag=substr($0, RSTART+7,  RLENGTH-8);
+        if (match($0, /"server":"[^"]+"/))           srv=substr($0, RSTART+10, RLENGTH-11);
+        if (match($0, /"server_port":[0-9]+/))       prt=substr($0, RSTART+14, RLENGTH-14);
+        if (tag != "" && srv != "" && prt != "") print substr(tag,2), srv, prt;
+    }' "$CFG" > /var/run/accel.lat.list 2>/dev/null
+    while read idx srv prt; do
+        case "$idx" in ''|*[!0-9]*) continue ;; esac
+        [ -n "$srv" ] && [ -n "$prt" ] || continue
+        t=$(curl -s -o /dev/null --max-time 3 -w '%{time_connect}' "http://$srv:$prt/" 2>/dev/null)
+        ms=$(awk -v t="${t:-0}" 'BEGIN{printf "%d", t*1000}' 2>/dev/null)
+        case "$ms" in ''|*[!0-9-]*) ms=-1 ;; esac
+        if [ "${ms:-0}" -le 0 ] 2>/dev/null; then ms=-1; fi
+        printf '%s %s %s\n' "$idx" "$ms" "$(date +%s)" >> "$LATF.tmp"
+    done < /var/run/accel.lat.list
+    mv -f "$LATF.tmp" "$LATF" 2>/dev/null
+    log "lat: 测速完成 $(wc -l < "$LATF" 2>/dev/null) 个节点"
+}
+
+do_setlat() {
+    n=$1
+    case "$n" in ''|*[!0-9]*) echo '{"retcode":1,"msg":"bad interval"}'; return 1 ;; esac
+    if [ "$n" -gt 1440 ]; then echo '{"retcode":1,"msg":"interval too large"}'; return 1; fi
+    printf '%s' "$n" > "$LATIV"
+    log "lat: 自动测速间隔 = $n 分钟"
+    printf '{"retcode":0,"interval":%s}\n' "$n"
+}
+
+do_latauto() {
+    iv=$(cat "$LATIV" 2>/dev/null)
+    case "$iv" in ''|*[!0-9]*) iv=0 ;; esac
+    [ "$iv" -gt 0 ] || return 0
+    [ -s "$CFG" ] || return 0
+    last=$(cat "$LATLAST" 2>/dev/null)
+    case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    now=$(date +%s)
+    [ $((now - last)) -ge $((iv * 60)) ] || return 0
+    [ -f "$LATLOCK" ] && return 0
+    date +%s > "$LATLAST" 2>/dev/null
+    do_latstart >/dev/null 2>&1
+    log "lat: 自动测速触发（间隔 ${iv}m）"
+}
+
+do_latautoloop() {
+    while :; do
+        sleep 60
+        do_latauto
+    done
+}
+
+do_latget() {
+    testing=0; [ -f "$LATLOCK" ] && testing=1
+    ts=0; map=""
+    if [ -s "$LATF" ]; then
+        ts=$(awk 'NR==1{print $3}' "$LATF" 2>/dev/null)
+        map=$(awk 'NF>=2{printf "%s\"%s\":%s", (n++?",":""), $1, $2}' "$LATF" 2>/dev/null)
+    fi
+    iv=$(cat "$LATIV" 2>/dev/null); case "$iv" in ''|*[!0-9]*) iv=0 ;; esac
+    last=$(cat "$LATLAST" 2>/dev/null); case "$last" in ''|*[!0-9]*) last=0 ;; esac
+    printf '{"retcode":0,"testing":%s,"ts":%s,"interval":%s,"last":%s,"map":{%s}}\n' \
+        "${testing:-0}" "${ts:-0}" "$iv" "$last" "$map"
 }
 
 do_status() {
-    run=0; is_running && run=1
-    rules=0; has_rules && rules=1
-    nodes=$(grep -cE "type: *(anytls|trojan)" "$SUB" 2>/dev/null || echo 0)
-    printf '{"running":%d,"rules":%d,"mode":"%s","node":%s,"nodes":%s,"port":%d,"autostart":"%s","lan_only":1}\n' \
-        "$run" "$rules" "$(get_mode)" "$(get_node)" "$nodes" "$PORT_REDIR" "$(get_auto)"
+    run=0; pid=0
+    if is_running; then run=1; pid=$(cat "$PIDF" 2>/dev/null); fi
+    n=$(rules_count)
+    up=0; [ "$run" = "1" ] && up=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+    st=0; [ -f /var/run/accel.starting ] && st=1
+    printf '{"retcode":0,"running":%s,"starting":%s,"pid":%s,"rules":%s,"redir_port":%s,"self_proxy":%s,"mode":"%s","autostart":%s}\n' \
+        "$run" "$st" "${pid:-0}" "$n" "$PORT_REDIR" "$(cat $BASE/self_proxy 2>/dev/null || echo 0)" \
+        "$(get_mode)" "$(get_auto)"
 }
 
-# ---------------------------------------------------------------- 配置项
+_NAME_AWK='
+function trim(s,   c) {
+    c = sprintf("%c", 39)
+    sub(/^ +/, "", s); sub(/ +$/, "", s)
+    while (substr(s,1,1) == c) s = substr(s,2)
+    while (substr(s,length(s),1) == c) s = substr(s,1,length(s)-1)
+    sub(/^ +/, "", s); sub(/ +$/, "", s)
+    return s
+}
+{
+    if ($0 !~ /type: *anytls/) next
+    p = index($0, "name: "); if (p == 0) next
+    s = substr($0, p + 6)
+    q = index(s, ","); if (q > 0) s = substr(s, 1, q - 1)
+    s = trim(s)
+    if (s == "") next
+    print s
+}'
 
-ini_get() {
-    # 小配置：/mnt/data/netacc/accel.conf，key=value
-    sed -n "s/^$1=//p" "$BASE/accel.conf" 2>/dev/null | head -n 1
+_nodes_raw() { [ -s "$1" ] && awk "$_NAME_AWK" "$1" 2>/dev/null; }
+
+nodes_scan() {
+    _nodes_raw "$1" | grep -v -E '流量|重置|到期'
 }
 
-set_conf() {
-    mkdir -p "$BASE"
-    touch "$BASE/accel.conf"
-    if grep -q "^$1=" "$BASE/accel.conf" 2>/dev/null; then
-        sed -i "s|^$1=.*|$1=$2|" "$BASE/accel.conf"
+plan_scan() {
+    _nodes_raw "$SUB" | grep -E '^剩余流量|^距离下次重置|^套餐到期' | while IFS= read -r l; do
+        v=$(printf '%s' "$l" | sed 's/^[^：]*：//')
+        case "$l" in
+            *流量*) echo "traffic=$v" ;;
+            *重置*) echo "reset=$v" ;;
+            *到期*) echo "expire=$v" ;;
+        esac
+    done
+}
+
+json_esc() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'; }
+
+activate() {
+    a=$1
+    [ -f "$SUBS/$a.url" ] || { echo '{"retcode":1,"msg":"no such sub"}'; return 1; }
+    echo "$a" > "$BASE/current_sub"
+    cp -f "$SUBS/$a.nodes.txt" "$BASE/nodes.txt" 2>/dev/null
+    c=$(cat "$SUBS/$a.cur" 2>/dev/null)
+    case "$c" in ''|*[!0-9]*) c=1 ;; esac
+    nn=0; [ -s "$SUBS/$a.nodes.txt" ] && nn=$(wc -l < "$SUBS/$a.nodes.txt")
+    [ "$nn" -gt 0 ] && [ "$c" -gt "$nn" ] && c=1
+    echo "$c" > "$BASE/current_node"
+    printf '%s' "$c" > "$SUBS/$a.cur"
+    SUB="$SUBS/$a.yaml"; CS=$a
+    was=0; is_running && was=1
+    [ "$was" = "1" ] && do_stop >/dev/null 2>&1
+    do_setsb >/dev/null 2>&1
+    if [ "$was" = "1" ]; then do_start >/dev/null 2>&1; fi
+    return 0
+}
+
+save_userinfo() {
+    id=$1; hdr=$2
+    line=$(grep -i 'subscription-userinfo' "$hdr" 2>/dev/null | tail -1)
+    up=0; down=0; total=0; exp=0
+    if [ -n "$line" ]; then
+        for kv in $(printf '%s' "$line" | tr ';' ' '); do
+            k=${kv%%=*}; v=${kv##*=}
+            v=$(printf '%s' "$v" | tr -dc '0-9')
+            [ -z "$v" ] && v=0
+            case "$k" in
+                *[Uu]pload*)   up=$v ;;
+                *[Dd]ownload*) down=$v ;;
+                *[Tt]otal*)    total=$v ;;
+                *[Ee]xpire*)   exp=$v ;;
+            esac
+        done
+    fi
+    printf 'up=%s\ndown=%s\ntotal=%s\nexp=%s\n' "$up" "$down" "$total" "$exp" > "$SUBS/$id.info"
+}
+
+do_subadd() {
+    url=$1; name=$2
+    [ -n "$url" ] || { echo '{"retcode":1,"msg":"need url"}'; return 1; }
+
+    id=""
+    for uf in "$SUBS"/*.url; do
+        [ -e "$uf" ] || continue
+        i=$(basename "$uf" .url)
+        case "$i" in ''|*[!0-9]*) continue ;; esac
+        [ "$(cat "$uf" 2>/dev/null)" = "$url" ] && { id=$i; break; }
+    done
+    if [ -z "$id" ]; then
+        id=1
+        while [ -f "$SUBS/$id.url" ] && [ "$id" -lt 20 ]; do id=$((id+1)); done
+        if [ -f "$SUBS/$id.url" ]; then
+            echo '{"retcode":1,"msg":"too many subscriptions"}'; return 1
+        fi
+    fi
+
+    TMPY=$SUBS/$id.yaml.new
+    HDR=/var/run/accel.sub.hdr
+    rm -f "$HDR" "$TMPY"
+    curl -sL -m 45 -A 'clash-verge/v1.5.0' -D "$HDR" "$url" -o "$TMPY" 2>/dev/null
+    if [ ! -s "$TMPY" ]; then
+        rm -f "$TMPY" "$HDR"
+        log "subadd: 下载失败 $url"
+        echo '{"retcode":1,"msg":"download failed"}'; return 1
+    fi
+
+    nn=$(nodes_scan "$TMPY" | tee "$SUBS/$id.nodes.txt.new" | wc -l)
+    if [ "${nn:-0}" -eq 0 ]; then
+        rm -f "$TMPY" "$SUBS/$id.nodes.txt.new" "$HDR"
+        log "subadd: 订阅里没有 anytls 节点 $url"
+        echo '{"retcode":1,"msg":"no anytls node in subscription"}'; return 1
+    fi
+
+    mv -f "$TMPY" "$SUBS/$id.yaml"
+    mv -f "$SUBS/$id.nodes.txt.new" "$SUBS/$id.nodes.txt"
+    save_userinfo "$id" "$HDR"
+    rm -f "$HDR"
+    [ -n "$name" ] && printf '%s' "$name" > "$SUBS/$id.name"
+    [ -f "$SUBS/$id.name" ] || printf '%s' "订阅 $id" > "$SUBS/$id.name"
+    printf '%s' "$url" > "$SUBS/$id.url"
+
+    if [ "$CS" = "0" ] || [ "$CS" = "$id" ]; then
+        activate "$id" >/dev/null 2>&1
+    fi
+    log "subadd: 订阅 $id 已保存（$nn 节点）"
+    printf '{"retcode":0,"id":%s,"nodes":%s,"msg":"ok"}\n' "$id" "$nn"
+}
+
+do_subswitch() {
+    a=$1
+    case "$a" in ''|*[!0-9]*) echo '{"retcode":1,"msg":"bad id"}'; return 1 ;; esac
+    [ -f "$SUBS/$a.url" ] || { echo '{"retcode":1,"msg":"no such sub"}'; return 1; }
+    [ "$a" = "$CS" ] && { echo "{\"retcode\":0,\"id\":$a,\"msg\":\"already current\"}"; return 0; }
+    if activate "$a"; then
+        log "subswitch: 已切到订阅 $a"
+        printf '{"retcode":0,"id":%s,"msg":"ok"}\n' "$a"
     else
-        echo "$1=$2" >> "$BASE/accel.conf"
+        echo '{"retcode":1,"msg":"switch failed"}'
     fi
 }
 
-do_setsub() {
-    f=$1
-    [ -n "$f" ] || { say "用法：setsub <订阅链接|文件>"; return 1; }
-    mkdir -p "$BASE"
-
-    case "$f" in
-    http://*|https://*)
-        # 必须带 clash UA，否则服务端返回 base64 的 v2ray 节点列表
-        say "拉取订阅…"
-        if ! curl -fsSL -m 60 -A "clash-verge/1.7.7" -o "$SUB.tmp" "$f"; then
-            rm -f "$SUB.tmp"
-            say "订阅拉取失败"
-            return 1
+do_subdel() {
+    a=$1
+    case "$a" in ''|*[!0-9]*) echo '{"retcode":1,"msg":"bad id"}'; return 1 ;; esac
+    [ -f "$SUBS/$a.url" ] || { echo '{"retcode":1,"msg":"no such sub"}'; return 1; }
+    rm -f "$SUBS/$a.url" "$SUBS/$a.name" "$SUBS/$a.yaml" "$SUBS/$a.info" \
+          "$SUBS/$a.nodes.txt" "$SUBS/$a.cur" "$SUBS/$a.yaml.new" "$SUBS/$a.nodes.txt.new"
+    log "subdel: 订阅 $a 已删除"
+    if [ "$a" = "$CS" ]; then
+        nid=""
+        for uf in "$SUBS"/*.url; do
+            [ -e "$uf" ] || continue
+            i=$(basename "$uf" .url)
+            case "$i" in ''|*[!0-9]*) continue ;; esac
+            nid=$i; break
+        done
+        if [ -n "$nid" ]; then
+            activate "$nid" >/dev/null 2>&1
+            printf '{"retcode":0,"id":%s,"msg":"deleted, switched"}\n' "$nid"
+        else
+            do_stop >/dev/null 2>&1
+            rm -f "$BASE/current_sub" "$BASE/nodes.txt" "$BASE/current_node" "$CFG"
+            echo '{"retcode":0,"id":0,"msg":"deleted, no sub left"}'
         fi
-        mv -f "$SUB.tmp" "$SUB"
-        printf '%s' "$f" > "$BASE/suburl"
-        ;;
-    *)
-        [ -s "$f" ] || { say "文件不存在：$f"; return 1; }
-        cp -f "$f" "$SUB" || return 1
-        rm -f "$BASE/suburl"
-        ;;
-    esac
-    was=0; is_running && was=1
-    [ "$was" = 1 ] && do_stop >/dev/null
-    gen_config >/dev/null
-    [ "$was" = 1 ] && do_start >/dev/null
-    say "订阅已更新（$(grep -cE 'type: *(anytls|trojan)' "$SUB") 个可用节点）"
+    else
+        printf '{"retcode":0,"id":%s,"msg":"deleted"}\n' "$a"
+    fi
+}
+
+do_subrename() {
+    a=$1; nm=$2
+    case "$a" in ''|*[!0-9]*) echo '{"retcode":1,"msg":"bad id"}'; return 1 ;; esac
+    [ -f "$SUBS/$a.url" ] || { echo '{"retcode":1,"msg":"no such sub"}'; return 1; }
+    [ -n "$nm" ] || { echo '{"retcode":1,"msg":"empty name"}'; return 1; }
+    printf '%s' "$nm" > "$SUBS/$a.name"
+    log "subrename: 订阅 $a -> $nm"
+    printf '{"retcode":0,"id":%s,"name":"%s"}\n' "$a" "$(json_esc "$nm")"
+}
+
+do_subinfo() {
+    has=0; [ "$CS" != "0" ] && [ -s "$SUB" ] && [ -s "$BASE/nodes.txt" ] && has=1
+
+    cur=$(cat "$BASE/current_node" 2>/dev/null || echo 1)
+    case "$cur" in ''|*[!0-9]*) cur=1 ;; esac
+
+    traffic=""; reset=""; expire=""
+    while IFS='=' read -r k v; do
+        case "$k" in
+            traffic) traffic=$v ;;
+            reset)   reset=$v ;;
+            expire)  expire=$v ;;
+        esac
+    done <<EOF
+$(plan_scan 2>/dev/null)
+EOF
+
+    nl=""
+    if [ -s "$BASE/nodes.txt" ]; then
+        nl=$(awk -v c="$cur" '
+            BEGIN { printf "[" }
+            { gsub(/\\/,"\\\\"); gsub(/"/,"\\\"");
+              if (NR>1) printf ",";
+              printf "{\"i\":%d,\"name\":\"%s\"%s}", NR, $0, (NR==c ? ",\"cur\":1" : "") }
+            END { printf "]" }' "$BASE/nodes.txt")
+    fi
+    [ -z "$nl" ] && nl="[]"
+    ncount=0; [ -s "$BASE/nodes.txt" ] && ncount=$(wc -l < "$BASE/nodes.txt")
+
+    sl="["; sfirst=1
+    for uf in "$SUBS"/*.url; do
+        [ -e "$uf" ] || continue
+        i=$(basename "$uf" .url)
+        case "$i" in ''|*[!0-9]*) continue ;; esac
+        u=$(cat "$uf" 2>/dev/null)
+        nm=$(cat "$SUBS/$i.name" 2>/dev/null)
+        [ -z "$nm" ] && nm="订阅 $i"
+        up=0; down=0; total=0; exp=0; nn=0
+        [ -f "$SUBS/$i.info" ] && . "$SUBS/$i.info"
+        [ -s "$SUBS/$i.nodes.txt" ] && nn=$(wc -l < "$SUBS/$i.nodes.txt")
+        item=$(printf '{"id":%s,"name":"%s","url":"%s","up":%s,"down":%s,"total":%s,"exp":%s,"nodes":%s}' \
+            "$i" "$(json_esc "$nm")" "$(json_esc "$u")" "${up:-0}" "${down:-0}" \
+            "${total:-0}" "${exp:-0}" "${nn:-0}")
+        if [ "$sfirst" = "1" ]; then sl="$sl$item"; sfirst=0; else sl="$sl,$item"; fi
+    done
+    sl="$sl]"
+
+    suburl=""
+    [ "$CS" != "0" ] && suburl=$(cat "$SUBS/$CS.url" 2>/dev/null)
+    aup=0; adown=0; atotal=0; aexp=0
+    [ "$CS" != "0" ] && [ -f "$SUBS/$CS.info" ] && . "$SUBS/$CS.info"
+
+    printf '{"retcode":0,"has_sub":%s,"cur_sub":%s,"nodes_total":%s,"cur":%s,"sub_url":"%s",' \
+        "$has" "$CS" "$ncount" "$cur" "$(json_esc "$suburl")"
+    printf '"up":%s,"down":%s,"total":%s,"exp":%s,' "${aup:-0}" "${adown:-0}" "${atotal:-0}" "${aexp:-0}"
+    printf '"plan":{"traffic":"%s","reset":"%s","expire":"%s"},"subs":%s,"nodes":%s}\n' \
+        "$(json_esc "$traffic")" "$(json_esc "$reset")" "$(json_esc "$expire")" "$sl" "$nl"
 }
 
 do_setnode() {
-    n=$1
-    case "$n" in ''|*[!0-9]*) say "节点序号要是数字"; return 1 ;; esac
-    total=$(grep -cE "type: *(anytls|trojan)" "$SUB" 2>/dev/null || echo 0)
-    [ "$n" -ge 1 ] && [ "$n" -le "$total" ] || { say "序号越界（1-$total）"; return 1; }
-    echo "$n" > "$NODE"
+    i=$1
+    case "$i" in ''|*[!0-9]*) echo '{"retcode":1,"msg":"bad index"}'; return 1 ;; esac
+    n=0; [ -s "$BASE/nodes.txt" ] && n=$(wc -l < "$BASE/nodes.txt")
+    [ "$n" -eq 0 ] && { echo '{"retcode":1,"msg":"no node"}'; return 1; }
+    [ "$i" -gt "$n" ] && { echo '{"retcode":1,"msg":"index out of range"}'; return 1; }
+    printf '%s' "$i" > "$BASE/current_node"
+    [ "$CS" != "0" ] && printf '%s' "$i" > "$SUBS/$CS.cur"
     was=0; is_running && was=1
-    [ "$was" = 1 ] && do_stop >/dev/null
-    gen_config >/dev/null && { [ "$was" = 1 ] && do_start >/dev/null; }
-    say "已切到节点 $n"
+    if [ "$was" = "1" ]; then do_stop >/dev/null 2>&1; fi
+    do_setsb >/dev/null 2>&1
+    if [ "$was" = "1" ]; then do_start >/dev/null 2>&1; fi
+    echo "{\"retcode\":0,\"cur\":$i}"
+}
+
+do_setsb() {
+    [ -s "$SUB" ] || { echo '{"retcode":1,"msg":"sub missing"}'; return 1; }
+    CUR=$(cat "$BASE/current_node" 2>/dev/null || echo 1)
+    case "$CUR" in ''|*[!0-9]*) CUR=1 ;; esac
+    M=$(get_mode)
+    if [ "$M" = "rule" ] && [ ! -s "$CHN" ]; then
+        M=global; log "setsb: chnroute 缺失，本次按全局生成"
+    fi
+    DOMS='".cn","com.cn","net.cn","org.cn","gov.cn","edu.cn","baidu.com","bdstatic.com","bdimg.com","qq.com","gtimg.com","qpic.cn","qlogo.cn","weixin.qq.com","wechat.com","qqmail.com","foxmail.com","tencent.com","taobao.com","tmall.com","alipay.com","alipayobjects.com","aliyun.com","alibaba.com","jd.com","360buyimg.com","bilibili.com","biligame.com","hdslb.com","douyin.com","bytedance.com","toutiao.com","ixigua.com","kuaishou.com","xiaomi.com","mi.com","huawei.com","oppo.com","vivo.com","163.com","126.com","netease.com","sina.com.cn","sina.cn","weibo.com","sohu.com","ifeng.com","zhihu.com","douban.com","meituan.com","dianping.com","ctrip.com","12306.cn","pinduoduo.com","yangkeduo.com","csdn.net","cnblogs.com","gitee.com","oschina.net","jianshu.com","wps.cn","kingsoft.com","dingtalk.com","feishu.cn","xunlei.com","mydrivers.com","3dmgame.com","ali213.net","taptap.com","mihoyo.com","yuanshen.com"'
+    awk -v CUR="$CUR" -v MODE="$M" -v CHN="$CHN" -v DOMS="$DOMS" '
+    BEGIN { print "{"; print " \"log\":{\"level\":\"warn\"},"; \
+            print " \"inbounds\":["; \
+            print "  {\"type\":\"redirect\",\"tag\":\"redir-in\",\"listen\":\"0.0.0.0\",\"listen_port\":7892},"; \
+            print "  {\"type\":\"socks\",\"tag\":\"socks-in\",\"listen\":\"127.0.0.1\",\"listen_port\":7891}"; \
+            print " ],"; print " \"outbounds\":["; first=1; n=0 }
+    /^[ \t]*- \{/ && /type: *anytls/ {
+        name=""; srv=""; port=""; pwd=""; sni=""
+        if (match($0, /name: *'\''[^'\'']*'\''/)) { name=substr($0,RSTART,RLENGTH); sub(/name: *'\''/,"",name); sub(/'\''$/,"",name) }
+        if (match($0, /server: *[^,}]+/)) { srv=substr($0,RSTART,RLENGTH); sub(/server: */,"",srv) }
+        if (match($0, /port: *[0-9]+/))   { port=substr($0,RSTART,RLENGTH); sub(/port: */,"",port) }
+        if (match($0, /password: *[^,}]+/)){ pwd=substr($0,RSTART,RLENGTH); sub(/password: */,"",pwd) }
+        if (match($0, /sni: *[^,}]+/))    { sni=substr($0,RSTART,RLENGTH); sub(/sni: */,"",sni) }
+        if (srv=="" || port=="" || pwd=="") next
+        if (name ~ /流量|距离|到期/) next
+        n++
+        if (n>150) next
+        if (!first) printf ",\n"
+        first=0
+        printf "  {\"type\":\"anytls\",\"tag\":\"n%d\",\"server\":\"%s\",\"server_port\":%s,\"password\":\"%s\",\"tls\":{\"enabled\":true,\"server_name\":\"%s\",\"insecure\":true}}", n, srv, port, pwd, (sni==""?srv:sni)
+    }
+    END {
+        if (n==0) { print "\n "; }
+        if (MODE=="rule") print "  ,{\"type\":\"direct\",\"tag\":\"direct\"}";
+        print "\n ],";
+        if (MODE=="rule") {
+            printf " \"route\":{\"rules\":[";
+            printf "{\"action\":\"sniff\"},";
+            printf "{\"domain_suffix\":[%s],\"outbound\":\"direct\"},", DOMS;
+            printf "{\"ip_cidr\":[";
+            c=0;
+            while ((getline ln < CHN) > 0) {
+                if (ln !~ /^[0-9]/) continue;
+                if (c) printf ",";
+                c=1; printf "\"%s\"", ln;
+            }
+            close(CHN);
+            printf "],\"outbound\":\"direct\"}],\"final\":\"n%d\"}\n}\n", CUR;
+        } else {
+            printf " \"route\":{\"final\":\"n%d\"}\n}\n", CUR;
+        }
+    }' "$SUB" > "$CFG.tmp" 2>/dev/null
+
+    nodes_scan "$SUB" > "$BASE/nodes.txt" 2>/dev/null
+    if [ "$CS" != "0" ]; then
+        cp -f "$BASE/nodes.txt" "$SUBS/$CS.nodes.txt" 2>/dev/null
+    fi
+    ncount=$(wc -l < "$BASE/nodes.txt" 2>/dev/null || echo 0)
+    [ "$ncount" -eq 0 ] && { rm -f "$CFG.tmp"; echo '{"retcode":1,"msg":"no anytls node"}'; return 1; }
+
+    if [ ! -s "$CFG.tmp" ]; then echo '{"retcode":1,"msg":"convert failed"}'; return 1; fi
+    if ! grep -q '"type":"anytls"' "$CFG.tmp"; then
+        rm -f "$CFG.tmp"
+        echo '{"retcode":1,"msg":"no anytls node"}'; return 1
+    fi
+    mv -f "$CFG.tmp" "$CFG"
+    rm -f "$CFG.ok"
+    rm -f "$LATF"
+    if [ -x "$BIN" ]; then
+        if "$BIN" check -c "$CFG" >/dev/null 2>&1; then
+            echo '{"retcode":0,"msg":"config updated"}'
+        else
+            echo '{"retcode":1,"msg":"config check failed after convert"}'
+        fi
+    else
+        echo '{"retcode":0,"msg":"config updated"}'
+    fi
 }
 
 do_setmode() {
     m=$1
-    case "$m" in global|rule) ;; *) say "模式只能是 global 或 rule"; return 1 ;; esac
-    echo "$m" > "$MODE"
+    case "$m" in global|rule) ;; *) echo '{"retcode":1,"msg":"mode must be global|rule"}'; return 1 ;; esac
+    printf '%s' "$m" > "$MODE_FILE"
     was=0; is_running && was=1
-    [ "$was" = 1 ] && do_stop >/dev/null
-    gen_config >/dev/null && { [ "$was" = 1 ] && do_start >/dev/null; }
-    say "模式：$m"
+    if [ "$was" = "1" ]; then do_stop >/dev/null 2>&1; fi
+    do_setsb >/dev/null 2>&1
+    if [ "$m" = "rule" ] && [ -x "$BIN" ]; then
+        if ! "$BIN" check -c "$CFG" >/dev/null 2>&1; then
+            log "setmode: rule 配置自检失败，回退 global"
+            printf 'global' > "$MODE_FILE"
+            do_setsb >/dev/null 2>&1
+            [ "$was" = "1" ] && do_start >/dev/null 2>&1
+            echo '{"retcode":1,"msg":"rule config invalid, rolled back to global"}'
+            return 1
+        fi
+    fi
+    if [ "$was" = "1" ]; then do_start >/dev/null 2>&1; fi
+    echo "{\"retcode\":0,\"mode\":\"$m\"}"
 }
 
 do_setauto() {
-    case "$1" in on|off) echo "$1" > "$AUTO"; say "开机自启：$1" ;; *) say "on 或 off" ;; esac
+    a=$1
+    case "$a" in 0|1) ;; *) echo '{"retcode":1,"msg":"autostart must be 0|1"}'; return 1 ;; esac
+    printf '%s' "$a" > "$AUTO_FILE"
+    echo "{\"retcode\":0,\"autostart\":$a}"
+}
+
+do_boot() {
+    [ "$(get_auto)" = "1" ] || { echo '{"retcode":0,"msg":"autostart off"}'; return 0; }
+    if [ ! -s "$BASE/nodes.txt" ]; then
+        log "boot: autostart on but no subscription, skip"
+        echo '{"retcode":0,"msg":"no subscription"}'; return 0
+    fi
+    w=0
+    while [ "$w" -lt 90 ]; do
+        ip route 2>/dev/null | grep -q '^default' && break
+        sleep 5; w=$((w + 5))
+    done
+    if [ ! -s "$CFG" ]; then
+        do_setsb >/dev/null 2>&1
+        log "boot: config 缺失，已按 mode=$(get_mode) 重新生成"
+    elif [ "$(get_mode)" = "rule" ] && ! grep -q '"action":"sniff"' "$CFG" 2>/dev/null; then
+        do_setsb >/dev/null 2>&1
+        log "boot: mode=rule 但配置不是规则版，已重新生成"
+    fi
+    log "boot: autostart -> start (waited ${w}s for route)"
+    export ACCEL_SKIP_CHECK=1
+    do_start
+    unset ACCEL_SKIP_CHECK
 }
 
 case "$1" in
-    start)    do_start ;;
-    stop)     do_stop ;;
-    restart)  do_stop >/dev/null; do_start ;;
-    status)   do_status ;;
-    reload)   was=0; is_running && was=1; [ "$was" = 1 ] && do_stop >/dev/null; gen_config && { [ "$was" = 1 ] && do_start >/dev/null; } ;;
-    setsb)    gen_config && say "配置已重新生成" ;;
-    setsub)   do_setsub "$2" ;;
-    setnode)  do_setnode "$2" ;;
-    setmode)  do_setmode "$2" ;;
-    setauto)  do_setauto "$2" ;;
-    setconf)  set_conf "$2" "$3" && say "$2=$3" ;;
-    boot)     [ "$(get_auto)" = on ] && do_start ;;
-    *)
-        cat <<EOF
-accelctl —— R106 网络加速（sing-box / 仅 TCP）
-
-  start | stop | restart | status | reload
-  setsub <文件> <名字>     导入订阅（clash 风格 anytls 列表）
-  setnode <序号>           切换节点
-  setmode global|rule      分流模式（rule 需要 chnroute）
-  setauto on|off           开机自启
-  setconf <键> <值>        例如 setconf self_proxy 1
-
-文件：$BASE
-  sub.txt        订阅
-  chnroute.txt   国内 IP 段（rule 模式用）
-  config.json    生成的 sing-box 配置
-EOF
-        ;;
+    start)  do_start ;;
+    _worker) do_start_worker ;;
+    stop)   do_stop ;;
+    status) do_status ;;
+    setsb)  do_setsb ;;
+    subinfo) do_subinfo ;;
+    subadd) do_subadd "$2" "$3" ;;
+    subswitch) do_subswitch "$2" ;;
+    subdel) do_subdel "$2" ;;
+    subrename) do_subrename "$2" "$3" ;;
+    latstart) do_latstart ;;
+    _lat)   do_latworker ;;
+    latget) do_latget ;;
+    setlat) do_setlat "$2" ;;
+    latauto) do_latauto ;;
+    latautoloop) do_latautoloop ;;
+    setnode) do_setnode "$2" ;;
+    setmode) do_setmode "$2" ;;
+    setauto) do_setauto "$2" ;;
+    boot)   do_boot ;;
+    *) echo '{"retcode":1,"msg":"usage: start|stop|status|subinfo|subadd|subswitch|subdel|setnode|setsb|setmode|setauto|boot"}'; exit 1 ;;
 esac
