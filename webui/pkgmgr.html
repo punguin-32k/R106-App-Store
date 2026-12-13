@@ -87,7 +87,7 @@
 
             /* ---- 设置弹窗 ---- */
             .pk-mask {
-                position:fixed; inset:0; background:rgba(12,22,34,.45); z-index:900;
+                position:fixed; inset:0; background:rgba(12,22,34,.45); z-index:2000;
                 display:none; align-items:center; justify-content:center;
             }
             .pk-mask.on { display:flex; }
@@ -180,6 +180,8 @@
                 <button class="pk-btn primary" id="cfgSave">保存</button>
             </div>
         </div>
+    </div>
+
     <div class="pk-mask" id="pkRunMask">
         <div class="pk-dlg">
             <div class="pk-dlg-h" id="runTitle">正在更新索引</div>
@@ -195,6 +197,6 @@
             </div>
         </div>
     </div>
-</div>
 
-<script type="text/javascript" src="../js/pkgmgr.js"></script>
+    <script type="text/javascript" src="../js/pkgmgr.js?v=3"></script>
+</div>

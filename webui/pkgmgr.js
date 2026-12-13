@@ -40,6 +40,26 @@
   };
   if (!el.body) { return; }
 
+  /* ★ 弹窗必须挂到 body 下：
+     页面是通过 $("#content_noRefresh").html(片段) 注入的，#content_right 以及
+     .content / .content-box 这类容器只要有一个带 overflow:hidden / transform，
+     position:fixed 就会被裁剪或改以该祖先为参照系，弹窗就"看不见"了。
+     另外每次重进页面会重新插入一份 DOM，需要把上一次残留在 body 上的同名节点清掉，
+     否则 getElementById 可能拿到旧节点。 */
+  function hoist(node, id) {
+    if (!node || !node.parentNode) { return node; }
+    var dup = document.querySelectorAll("#" + id);
+    for (var i = 0; i < dup.length; i++) {
+      if (dup[i] !== node && dup[i].parentNode) {
+        dup[i].parentNode.removeChild(dup[i]);
+      }
+    }
+    if (node.parentNode !== document.body) { document.body.appendChild(node); }
+    return node;
+  }
+  hoist(el.mask, "pkMask");
+  hoist(el.runMask, "pkRunMask");
+
   function h(s) {
     return String(s == null ? "" : s).replace(/[&<>"']/g, function (c) {
       return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
@@ -245,16 +265,33 @@
 
   el.refresh.onclick = function () { load(true); loadSpace(); };
 
+  /* ---------- 弹窗显隐（统一入口，避免 class 与内联样式打架） ---------- */
+  function maskShow(m, on) {
+    if (!m) { return; }
+    if (on) {
+      m.style.display = "flex";
+      m.classList.add("on");
+    } else {
+      m.classList.remove("on");
+      m.style.display = "";
+    }
+  }
+
   /* ---------- 进度弹窗（更新索引） ---------- */
   var runTimer = null;
 
   function runOpen(title, text) {
+    if (!el.runMask) {
+      /* 兜底：节点没取到就用最原始的方式提示，绝不静默失败 */
+      logLine(title || "执行中");
+      return;
+    }
     el.runTitle.textContent = title || "执行中";
     el.runText.textContent = text || "请稍候…";
     el.runSpin.className = "pk-spin";
     el.runLog.textContent = "";
     el.runClose.disabled = true;
-    el.runMask.classList.add("on");
+    maskShow(el.runMask, true);
   }
 
   function runFinish(ok, title, text) {
@@ -313,12 +350,12 @@
   };
 
   if (el.runClose) {
-    el.runClose.onclick = function () { el.runMask.classList.remove("on"); };
+    el.runClose.onclick = function () { maskShow(el.runMask, false); };
   }
   if (el.runMask) {
     el.runMask.addEventListener("click", function (e) {
       if (e.target === el.runMask && !el.runClose.disabled) {
-        el.runMask.classList.remove("on");
+        maskShow(el.runMask, false);
       }
     });
   }
@@ -331,11 +368,11 @@
       el.cfgBackup.value = o.backup_url || "";
       el.cfgArch.value = o.arch || "";
       el.cfgPaths.textContent = "状态目录 " + (o.root || "-") + "，安装到 " + (o.dest || "/");
-      el.mask.classList.add("on");
+      maskShow(el.mask, true);
     });
   }
 
-  function closeSettings() { el.mask.classList.remove("on"); }
+  function closeSettings() { maskShow(el.mask, false); }
 
   el.settings.onclick = openSettings;
   el.cfgCancel.onclick = closeSettings;
