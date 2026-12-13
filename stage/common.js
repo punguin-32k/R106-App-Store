@@ -1097,8 +1097,61 @@ function v510BindModeSwitch(onChange){
     return m;
 }
 
+
+/* ============================================================
+ * 商店包的侧边栏入口
+ *
+ * 包的 manifest.json 里声明：
+ *   "ui": { "menu": [ { "id":"netacc", "group":"software",
+ *                       "label":"网络加速", "label_en":"Network Accel",
+ *                       "page":"netacc.html", "order":40 } ] }
+ *
+ * r106-pkg ui 会把"已安装包声明的菜单"汇总成 JSON，这里拉过来插进
+ * 对应分组（现在只有 software），卸载后自然消失。
+ * ============================================================ */
+window.g_appMenuIds = window.g_appMenuIds || {};
+
+function pkgInjectMenus(tries) {
+    tries = tries || 0;
+    var $ul = $("#software").children("ul");
+    if (!$ul.length) {
+        if (tries < 20) { setTimeout(function () { pkgInjectMenus(tries + 1); }, 300); }
+        return;
+    }
+    $.ajax({
+        url: "/do/pkg/ui", type: "GET", dataType: "text", timeout: 8000, cache: false,
+        success: function (txt) {
+            var o = null;
+            try { o = JSON.parse(String(txt).replace(/[\u0000-\u001f]+/g, " ")); } catch (e) { o = null; }
+            if (!o || !o.menus || !o.menus.length) { return; }
+
+            var list = o.menus.filter(function (m) { return m && m.page; });
+            list.sort(function (a, b) { return (Number(a.order) || 50) - (Number(b.order) || 50); });
+
+            list.forEach(function (m) {
+                var page = String(m.page).replace(/\.html$/i, "");
+                var id = page;                       /* hash 即文件名，两者必须一致 */
+                if (!$ul.length || $("#" + id).length) { return; }
+
+                window.g_appMenuIds[id] = 1;
+
+                var en = (typeof g_currentLang !== "undefined" && g_currentLang === "en_us");
+                var label = (en && m.label_en) ? m.label_en : (m.label || id);
+
+                var $li = $('<li class="li-item"></li>').attr("id", id);
+                var $a = $('<a></a>').attr("href", "../html/settings.html#" + id);
+                $a.text(label);
+                $li.append($a);
+                $ul.append($li);
+            });
+        }
+    });
+}
+
 function checkSwitch(hash){
     hash = hash.slice(1);
+    /* 商店装的包可以在侧边栏加菜单，这些 id 是运行期才知道的，统一放行 */
+    if (window.g_appMenuIds && window.g_appMenuIds[hash]) { return true; }
     var flag = false;
     switch(hash){
         case "status":
@@ -1490,3 +1543,6 @@ function formatIpv6address(simpeIpv6) {
     }
     return arr.join(":");
 }
+
+/* 商店菜单注入：菜单渲染是异步的（leftmenu.html 是 load 进来的），用重试兜底 */
+$(document).ready(function () { setTimeout(function () { pkgInjectMenus(0); }, 500); });

@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-13T07:24:44Z",
+  "generated": "2026-12-13T07:28:29Z",
   "count": 1,
   "packages": [
     {
@@ -11,7 +11,7 @@
       "arch": "aarch64",
       "latest": "1.0.0",
       "updated": "2026-12-13",
-      "size": 23680,
+      "size": 23688,
       "path": "packages/netacc/netacc-1.0.0.zip",
       "versions": 1
     }

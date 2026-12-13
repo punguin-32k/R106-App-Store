@@ -10,11 +10,11 @@
     "menu": [
       {
         "id": "netacc",
-        "group": "app",
+        "group": "software",
         "label": "网络加速",
         "label_en": "Network Accel",
         "icon": "netacc",
-        "page": "accel.html",
+        "page": "netacc.html",
         "order": 40
       }
     ]

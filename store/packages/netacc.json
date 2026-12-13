@@ -12,10 +12,10 @@
     {
       "ver": "1.0.0",
       "date": "2026-12-13",
-      "size": 23680,
-      "sha256": "7047b9ba4385b82a04a7f051d12508a7f28571d3375b9604744a3ba2a4aa8e5c",
+      "size": 23688,
+      "sha256": "2a30b564d7df63eab0187cf714dc2b0611f7ccebaa2a9f7c8b9f0a365ed87e91",
       "path": "packages/netacc/netacc-1.0.0.zip",
-      "notes": "订阅管理 + 节点切换 + 延迟测速（accelctl 修 $0 自引用）",
+      "notes": "页面改名 netacc，与菜单 id 一致（hash 即文件名）",
       "channel": "stable"
     }
   ],
