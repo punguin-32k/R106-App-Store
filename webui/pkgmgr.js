@@ -30,7 +30,13 @@
     cfgArch: document.getElementById("cfgArch"),
     cfgPaths: document.getElementById("cfgPaths"),
     cfgSave: document.getElementById("cfgSave"),
-    cfgCancel: document.getElementById("cfgCancel")
+    cfgCancel: document.getElementById("cfgCancel"),
+    runMask: document.getElementById("pkRunMask"),
+    runTitle: document.getElementById("runTitle"),
+    runText: document.getElementById("runText"),
+    runSpin: document.getElementById("runSpin"),
+    runLog: document.getElementById("runLog"),
+    runClose: document.getElementById("runClose")
   };
   if (!el.body) { return; }
 
@@ -239,18 +245,83 @@
 
   el.refresh.onclick = function () { load(true); loadSpace(); };
 
+  /* ---------- 进度弹窗（更新索引） ---------- */
+  var runTimer = null;
+
+  function runOpen(title, text) {
+    el.runTitle.textContent = title || "执行中";
+    el.runText.textContent = text || "请稍候…";
+    el.runSpin.className = "pk-spin";
+    el.runLog.textContent = "";
+    el.runClose.disabled = true;
+    el.runMask.classList.add("on");
+  }
+
+  function runFinish(ok, title, text) {
+    if (runTimer) { clearInterval(runTimer); runTimer = null; }
+    el.runSpin.className = "pk-spin " + (ok ? "done" : "err");
+    el.runTitle.textContent = title;
+    el.runText.textContent = text;
+    el.runClose.disabled = false;      /* 完成也不自动关，等用户点关闭 */
+    busy = false;
+    if (el.updateIdx) { el.updateIdx.disabled = false; }
+    load(true);
+    loadSpace();
+  }
+
+  function runPoll() {
+    api(API + "/log").then(function (o) {
+      if (!o || o.retcode !== 0) { return; }
+      var txt = o.log || "";
+      /* 只保留最后 40 行，别把弹窗撑爆 */
+      var lines = txt.split("\n");
+      if (lines.length > 40) { lines = lines.slice(lines.length - 40); }
+      el.runLog.textContent = lines.join("\n");
+      el.runLog.scrollTop = el.runLog.scrollHeight;
+
+      var done = /索引已更新/.test(txt);
+      var failed = /失败|错误|error/i.test(txt) && !done;
+      if (done) {
+        var m = txt.match(/索引已更新：(\d+)\s*个包/);
+        runFinish(true, "索引更新完成",
+          m ? ("共 " + m[1] + " 个包，列表已刷新") : "列表已刷新");
+      } else if (failed) {
+        runFinish(false, "索引更新失败", "请检查软件源地址或网络，详见下方输出");
+      }
+    });
+  }
+
   el.updateIdx.onclick = function () {
     if (busy) { return; }
     busy = true; el.updateIdx.disabled = true;
-    logLine("正在刷新索引…");
-    api(API + "/update", "POST", {}).then(function () {
+    logLine("");
+    el.log && el.log.classList.remove("on");
+    runOpen("正在更新索引", "正在从软件源拉取索引，请稍候…");
+    api(API + "/update", "POST", {}).then(function (o) {
+      if (!o || o.retcode !== 0) {
+        runFinish(false, "无法开始更新", (o && o.msg) || "未知错误");
+        return;
+      }
+      if (runTimer) { clearInterval(runTimer); }
+      runTimer = setInterval(runPoll, 1000);
+      runPoll();
+      /* 兜底：90 秒还没结束就报超时（弹窗仍然留着） */
       setTimeout(function () {
-        busy = false; el.updateIdx.disabled = false;
-        load(true);
-        logLine("索引已刷新");
-      }, 4000);
+        if (runTimer) { runFinish(false, "更新超时", "90 秒内没有完成，可稍后重试"); }
+      }, 90000);
     });
   };
+
+  if (el.runClose) {
+    el.runClose.onclick = function () { el.runMask.classList.remove("on"); };
+  }
+  if (el.runMask) {
+    el.runMask.addEventListener("click", function (e) {
+      if (e.target === el.runMask && !el.runClose.disabled) {
+        el.runMask.classList.remove("on");
+      }
+    });
+  }
 
   /* ---------- 设置弹窗 ---------- */
   function openSettings() {

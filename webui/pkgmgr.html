@@ -65,6 +65,26 @@
             .pk-empty { padding:28px 0; text-align:center; color:#8b9bad; font-size:13px; }
             .pk-warn { color:#b26a00; }
 
+            /* ---- 进度弹窗（更新索引 / 安装） ---- */
+            .pk-run-hint {
+                display:flex; align-items:center; gap:10px;
+                font-size:13px; color:#4a5b6b; margin-bottom:10px;
+            }
+            .pk-spin {
+                width:15px; height:15px; flex:0 0 15px; border-radius:50%;
+                border:2px solid #d5e2ee; border-top-color:#0d6ea8;
+                animation:pk-spin .8s linear infinite;
+            }
+            @keyframes pk-spin { to { transform:rotate(360deg); } }
+            .pk-spin.done { animation:none; border-color:#158a5a; border-top-color:#158a5a; }
+            .pk-spin.err  { animation:none; border-color:#c0392b; border-top-color:#c0392b; }
+            .pk-run-log {
+                margin:0; padding:10px 12px; max-height:220px; overflow:auto;
+                background:#f7fafd; border:1px solid #e5ecf4; border-radius:4px;
+                font-family:ui-monospace,Menlo,Consolas,monospace; font-size:12px;
+                color:#3a4a5a; white-space:pre-wrap; word-break:break-all; min-height:70px;
+            }
+
             /* ---- 设置弹窗 ---- */
             .pk-mask {
                 position:fixed; inset:0; background:rgba(12,22,34,.45); z-index:900;
@@ -158,6 +178,20 @@
             <div class="pk-dlg-f">
                 <button class="pk-btn" id="cfgCancel">取消</button>
                 <button class="pk-btn primary" id="cfgSave">保存</button>
+            </div>
+        </div>
+    <div class="pk-mask" id="pkRunMask">
+        <div class="pk-dlg">
+            <div class="pk-dlg-h" id="runTitle">正在更新索引</div>
+            <div class="pk-dlg-b">
+                <div class="pk-run-hint">
+                    <span class="pk-spin" id="runSpin"></span>
+                    <span id="runText">正在从软件源拉取索引，请稍候…</span>
+                </div>
+                <pre class="pk-run-log" id="runLog"></pre>
+            </div>
+            <div class="pk-dlg-f">
+                <button class="pk-btn" id="runClose" disabled>关闭</button>
             </div>
         </div>
     </div>
