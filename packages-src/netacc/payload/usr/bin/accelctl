@@ -89,20 +89,26 @@ gen_config() {
         print "  \"outbounds\": ["
         first = 1; n = 0
     }
-    /^[ \t]*- \{/ && /type: *anytls/ {
-        name=""; srv=""; port=""; pwd=""; sni=""
+    /^[ \t]*- \{/ && /type: *(anytls|trojan)/ {
+        name=""; srv=""; port=""; pwd=""; sni=""; typ=""
         if (match($0, /name: *'"'"'[^'"'"']*'"'"'/)) { name=substr($0,RSTART,RLENGTH); sub(/name: *'"'"'/,"",name); sub(/'"'"'$/,"",name) }
+        if (match($0, /name: *[^,]+/))      { if (name == "") { name=substr($0,RSTART,RLENGTH); sub(/name: */,"",name) } }
         if (match($0, /server: *[^,}]+/))   { srv=substr($0,RSTART,RLENGTH);  sub(/server: */,"",srv) }
         if (match($0, /port: *[0-9]+/))     { port=substr($0,RSTART,RLENGTH); sub(/port: */,"",port) }
         if (match($0, /password: *[^,}]+/)) { pwd=substr($0,RSTART,RLENGTH);  sub(/password: */,"",pwd) }
         if (match($0, /sni: *[^,}]+/))      { sni=substr($0,RSTART,RLENGTH);  sub(/sni: */,"",sni) }
+        if (match($0, /type: *anytls/))     typ="anytls"
+        else if (match($0, /type: *trojan/)) typ="trojan"
         if (srv == "" || port == "" || pwd == "") next
         if (name ~ /流量|到期|距离|剩余/) next
         n++
         if (n > 150) next
         if (!first) printf ",\n"
         first = 0
-        printf "    {\"type\": \"anytls\", \"tag\": \"n%d\", \"server\": \"%s\", \"server_port\": %s, \"password\": \"%s\", \"tls\": {\"enabled\": true, \"server_name\": \"%s\", \"insecure\": true}}", n, srv, port, pwd, (sni == "" ? srv : sni)
+        if (typ == "trojan")
+            printf "    {\"type\": \"trojan\", \"tag\": \"n%d\", \"server\": \"%s\", \"server_port\": %s, \"password\": \"%s\", \"tls\": {\"enabled\": true, \"server_name\": \"%s\", \"insecure\": true}}", n, srv, port, pwd, (sni == "" ? srv : sni)
+        else
+            printf "    {\"type\": \"anytls\", \"tag\": \"n%d\", \"server\": \"%s\", \"server_port\": %s, \"password\": \"%s\", \"tls\": {\"enabled\": true, \"server_name\": \"%s\", \"insecure\": true}}", n, srv, port, pwd, (sni == "" ? srv : sni)
     }
     END {
         if (n == 0) { print "  ],"; print "  \"route\": {\"final\": \"direct\"}"; print "}"; exit }
@@ -130,9 +136,9 @@ gen_config() {
     }' "$SUB" > "$CFG.tmp" 2>/dev/null
 
     if [ ! -s "$CFG.tmp" ]; then rm -f "$CFG.tmp"; say "配置生成失败"; return 1; fi
-    if ! grep -q '"type": "anytls"' "$CFG.tmp"; then
+    if ! grep -qE '"type": "(anytls|trojan)"' "$CFG.tmp"; then
         rm -f "$CFG.tmp"
-        say "订阅里没有可用节点（anytls）"
+        say "订阅里没有可用节点（anytls/trojan）"
         return 1
     fi
     mv -f "$CFG.tmp" "$CFG"
@@ -151,18 +157,31 @@ add_rules() {
     iptables -t nat -C $CHAIN_NAT -p tcp -j REDIRECT --to-ports $PORT_REDIR 2>/dev/null || \
         iptables -t nat -A $CHAIN_NAT -p tcp -j REDIRECT --to-ports $PORT_REDIR
 
-    # 只接管 LAN 侧进来的 TCP（wlan0 = WiFi，sipa_eth0/usb0 = USB/以太网）
+    # 只接管 LAN 侧进来的 TCP。
+    # ★ 按「接口 + 源网段」匹配，而不是只按接口：这样路由器自己发出的包
+    #   （源地址是 LAN 口 IP）不会被拦，避免自环。
+    self_ip=$(lan_ip)
     for i in wlan0 sipa_eth0 usb0 tether; do
         [ -e "/sys/class/net/$i" ] || continue
-        iptables -t nat -C PREROUTING -i "$i" -p tcp -j $CHAIN_NAT 2>/dev/null || \
-            iptables -t nat -I PREROUTING 1 -i "$i" -p tcp -j $CHAIN_NAT
+        net=$(lan_net "$i")
+        if [ -n "$net" ]; then
+            iptables -t nat -C PREROUTING -i "$i" -s "$net" -p tcp -j $CHAIN_NAT 2>/dev/null || \
+                iptables -t nat -I PREROUTING 1 -i "$i" -s "$net" -p tcp -j $CHAIN_NAT
+        else
+            iptables -t nat -C PREROUTING -i "$i" -p tcp -j $CHAIN_NAT 2>/dev/null || \
+                iptables -t nat -I PREROUTING 1 -i "$i" -p tcp -j $CHAIN_NAT
+        fi
     done
+    # 路由器自己的地址永远放行
+    [ -n "$self_ip" ] && {
+        iptables -t nat -C $CHAIN_NAT -s "$self_ip" -j RETURN 2>/dev/null || \
+            iptables -t nat -I $CHAIN_NAT 1 -s "$self_ip" -j RETURN
+    }
 
-    # 本机自己上网也走代理（可在 config 里关：self_proxy=0）
-    if [ "$(ini_get self_proxy)" = "1" ]; then
-        iptables -t nat -C OUTPUT -p tcp -j $CHAIN_NAT 2>/dev/null || \
-            iptables -t nat -I OUTPUT 1 -p tcp -j $CHAIN_NAT
-    fi
+    # ★ 不做 OUTPUT 重定向：iptables 会把 sing-box 自己的出站再转回来，
+    #   形成自环，几下就把 fd 打满（实测 "accept4: too many open files"）。
+    #   要代理路由器本机流量，得给 sing-box 单独 uid 再用 -m owner 排除，
+    #   或者上 cgroup 匹配 —— 都超出 v1 的范围，先只代理 LAN 侧。
 
     # 只代理 TCP → 把 QUIC(UDP/443) 掐掉，逼浏览器回落 TCP
     iptables -N $CHAIN_FLT 2>/dev/null
@@ -178,6 +197,8 @@ del_rules() {
     while iptables -t nat -D PREROUTING -j $CHAIN_NAT 2>/dev/null; do :; done
     for i in wlan0 sipa_eth0 usb0 tether; do
         while iptables -t nat -D PREROUTING -i "$i" -p tcp -j $CHAIN_NAT 2>/dev/null; do :; done
+        net=$(lan_net "$i")
+        [ -n "$net" ] && while iptables -t nat -D PREROUTING -i "$i" -s "$net" -p tcp -j $CHAIN_NAT 2>/dev/null; do :; done
     done
     while iptables -t nat -D OUTPUT -p tcp -j $CHAIN_NAT 2>/dev/null; do :; done
     while iptables -D FORWARD -j $CHAIN_FLT 2>/dev/null; do :; done
@@ -186,6 +207,16 @@ del_rules() {
     iptables -F $CHAIN_FLT 2>/dev/null
     iptables -X $CHAIN_FLT 2>/dev/null
     log "iptables: rules removed"
+}
+
+# 取某个接口的 IPv4 网段（如 192.168.1.0/24）
+lan_net() {
+    ip -4 addr show "$1" 2>/dev/null | sed -n 's/.*inet \([0-9.]*\/\([0-9]*\)\).*/\1/p' | head -n 1
+}
+
+# 取 LAN 口自己的 IP（默认取 192.168.1.1）
+lan_ip() {
+    ip -4 addr show wlan0 2>/dev/null | sed -n 's/.*inet \([0-9.]*\)\/.*/\1/p' | head -n 1
 }
 
 has_rules() {
@@ -208,6 +239,8 @@ do_start() {
     gen_config || return 1
 
     mkdir -p "$RUN"
+    # 默认 nofile 只有 1024，代理并发一高就 "too many open files"
+    ulimit -n 65535 2>/dev/null || ulimit -n 8192 2>/dev/null || true
     "$BIN" run -c "$CFG" >/dev/null 2>&1 &
     pid=$!
     echo "$pid" > "$PIDF"
@@ -239,8 +272,8 @@ do_stop() {
 do_status() {
     run=0; is_running && run=1
     rules=0; has_rules && rules=1
-    nodes=$(grep -c "type: *anytls" "$SUB" 2>/dev/null || echo 0)
-    printf '{"running":%d,"rules":%d,"mode":"%s","node":%s,"nodes":%s,"port":%d,"autostart":"%s"}\n' \
+    nodes=$(grep -cE "type: *(anytls|trojan)" "$SUB" 2>/dev/null || echo 0)
+    printf '{"running":%d,"rules":%d,"mode":"%s","node":%s,"nodes":%s,"port":%d,"autostart":"%s","lan_only":1}\n' \
         "$run" "$rules" "$(get_mode)" "$(get_node)" "$nodes" "$PORT_REDIR" "$(get_auto)"
 }
 
@@ -263,20 +296,38 @@ set_conf() {
 
 do_setsub() {
     f=$1
-    [ -s "$f" ] || { say "文件不存在：$f"; return 1; }
+    [ -n "$f" ] || { say "用法：setsub <订阅链接|文件>"; return 1; }
     mkdir -p "$BASE"
-    cp -f "$f" "$SUB" || return 1
+
+    case "$f" in
+    http://*|https://*)
+        # 必须带 clash UA，否则服务端返回 base64 的 v2ray 节点列表
+        say "拉取订阅…"
+        if ! curl -fsSL -m 60 -A "clash-verge/1.7.7" -o "$SUB.tmp" "$f"; then
+            rm -f "$SUB.tmp"
+            say "订阅拉取失败"
+            return 1
+        fi
+        mv -f "$SUB.tmp" "$SUB"
+        printf '%s' "$f" > "$BASE/suburl"
+        ;;
+    *)
+        [ -s "$f" ] || { say "文件不存在：$f"; return 1; }
+        cp -f "$f" "$SUB" || return 1
+        rm -f "$BASE/suburl"
+        ;;
+    esac
     was=0; is_running && was=1
     [ "$was" = 1 ] && do_stop >/dev/null
     gen_config >/dev/null
     [ "$was" = 1 ] && do_start >/dev/null
-    say "订阅已更新（$(grep -c 'type: *anytls' "$SUB") 个节点）"
+    say "订阅已更新（$(grep -cE 'type: *(anytls|trojan)' "$SUB") 个可用节点）"
 }
 
 do_setnode() {
     n=$1
     case "$n" in ''|*[!0-9]*) say "节点序号要是数字"; return 1 ;; esac
-    total=$(grep -c "type: *anytls" "$SUB" 2>/dev/null || echo 0)
+    total=$(grep -cE "type: *(anytls|trojan)" "$SUB" 2>/dev/null || echo 0)
     [ "$n" -ge 1 ] && [ "$n" -le "$total" ] || { say "序号越界（1-$total）"; return 1; }
     echo "$n" > "$NODE"
     was=0; is_running && was=1
