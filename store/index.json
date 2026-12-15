@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-15T04:41:48Z",
+  "generated": "2026-12-15T06:29:24Z",
   "count": 2,
   "packages": [
     {
@@ -9,12 +9,12 @@
       "summary": "sing-box TCP 分流：订阅管理 / 节点切换 / 延迟测速 / 全局与规则模式",
       "category": "network",
       "arch": "aarch64",
-      "latest": "1.0.0",
-      "updated": "2026-12-13",
-      "size": 24026,
-      "path": "packages/netacc/netacc-1.0.0.zip",
+      "latest": "1.0.1",
+      "updated": "2026-12-15",
+      "size": 24110,
+      "path": "packages/netacc/netacc-1.0.1.zip",
       "requires": [],
-      "versions": 1
+      "versions": 2
     },
     {
       "id": "wallpaper",

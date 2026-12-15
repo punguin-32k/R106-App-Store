@@ -602,10 +602,29 @@ static int ensure_deps(jval *detail, const char *ver, int force, int dry, int de
     return 0;
 }
 
+/* 安装脚本失败：把已经铺进目标目录的 payload 撤回去
+   （原来就有的文件从 backup 还原，新增的文件直接删掉） */
+static void rollback_files(strlist *files, const char *backup, const char *dest)
+{
+    int i;
+    for (i = 0; i < files->n; i++) {
+        char src[PATHL], dst[PATHL];
+        snprintf(dst, sizeof(dst), "%s/%s", dest, files->v[i]);
+        snprintf(src, sizeof(src), "%s/%s", backup, files->v[i]);
+        if (file_exists(src)) {
+            if (copy_file(src, dst, 0) == 0) LOG("回滚 %s", dst);
+        } else {
+            unlink(dst);
+        }
+    }
+}
+
 static int do_install(const char *spec, int force, int dry, int depth)
 {
     char id[64], ver[64] = "", tmp[PATHL];
     char stage[PATHL], zip[PATHL], err[256] = "";
+    char backup[PATHL] = "";
+    strlist files = {0};
     char *colon;
     jval *d, *v, *st, *man;
     const char *rel, *sha;
@@ -720,8 +739,6 @@ static int do_install(const char *spec, int force, int dry, int depth)
     /* 4) 收集清单 → 备份将被覆盖的文件 → 铺 payload */
     {
         char payload[PATHL];
-        strlist files = {0};
-        char backup[PATHL];
         int i;
 
         join(payload, sizeof(payload), stage, "payload");
@@ -758,12 +775,40 @@ static int do_install(const char *spec, int force, int dry, int depth)
         }
         job_write("install", files.n, files.n, "");
         printf("  文件已就位（%d 个）\n", files.n);
+    }
 
-        /* 记录到状态里，供 remove 用。
-           ★ 这里必须**重新读一次** installed.json：依赖是在前面 ensure_deps 里装的，
-             手里这份 st 是装依赖之前的快照，直接写回去会把依赖的记录抹掉。 */
-        json_free(st);
-        st = load_state();
+    /* 5) 跑安装脚本（失败则回滚 payload，不记入 installed、job 标记 fail） */
+    job_write("script", 0, 0, "");
+    {
+        char hook[PATHL];
+        join(hook, sizeof(hook), stage, "install.sh");
+        if (file_exists(hook)) {
+            char cmd[2048];
+            printf("  执行 install.sh…\n");
+            snprintf(cmd, sizeof(cmd),
+                     "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_REPO_BACKUP='%s' "
+                     "PKG_DEST='%s' sh '%s' 2>&1",
+                     id, json_str(v, "ver", ""), C.root, C.repo, C.backup, C.dest, hook);
+            if (system(cmd) != 0) {
+                ERR("install.sh 返回非 0，安装失败，回滚已铺的文件");
+                job_write("fail", 0, 0, "安装脚本执行失败（install.sh）");
+                rollback_files(&files, backup, C.dest);
+                {
+                    char cmdrm[PATHL * 3];
+                    snprintf(cmdrm, sizeof(cmdrm), "rm -rf '%s' '%s'", stage, zip);
+                    if (system(cmdrm) != 0) { /* 忽略 */ }
+                }
+                sl_free(&files); json_free(man); json_free(st);
+                goto out_d;
+            }
+        }
+    }
+
+    /* 记账到状态里，供 remove 用。
+       ★ 这里必须**重新读一次** installed.json：依赖是在前面 ensure_deps 里装的，
+         手里这份 st 是装依赖之前的快照，直接写回去会把依赖的记录抹掉。 */
+    json_free(st);
+    st = load_state();
         {
             char sp[PATHL];
             char *buf = malloc(65536);
@@ -795,13 +840,14 @@ static int do_install(const char *spec, int force, int dry, int depth)
                 char now[32];
                 time_t tt = time(NULL);
                 struct tm tmv;
+                int k;
                 gmtime_r(&tt, &tmv);
                 strftime(now, sizeof(now), "%Y-%m-%dT%H:%M:%SZ", &tmv);
                 n += snprintf(buf + n, cap - n,
                               "%s\n    \"%s\": {\"ver\": \"%s\", \"at\": \"%s\", \"files\": [",
                               first ? "" : ",", id, json_str(v, "ver", ""), now);
-                for (i = 0; i < files.n; i++) {
-                    n += snprintf(buf + n, cap - n, "%s\"%s\"", i ? ", " : "", files.v[i]);
+                for (k = 0; k < files.n; k++) {
+                    n += snprintf(buf + n, cap - n, "%s\"%s\"", k ? ", " : "", files.v[k]);
                 }
                 n += snprintf(buf + n, cap - n, "]}");
             }
@@ -809,25 +855,7 @@ static int do_install(const char *spec, int force, int dry, int depth)
             write_file_atomic(sp, buf, n);
             free(buf);
         }
-        sl_free(&files);
-    }
-
-    /* 5) 跑安装脚本 */
-    job_write("script", 0, 0, "");
-    {
-        char hook[PATHL];
-        join(hook, sizeof(hook), stage, "install.sh");
-        if (file_exists(hook)) {
-            char cmd[1536];
-            printf("  执行 install.sh…\n");
-            snprintf(cmd, sizeof(cmd),
-                     "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_DEST='%s' sh '%s' 2>&1",
-                     id, json_str(v, "ver", ""), C.root, C.repo, C.dest, hook);
-            if (system(cmd) != 0) {
-                ERR("install.sh 返回非 0（继续记录为已安装，请检查日志）");
-            }
-        }
-    }
+    sl_free(&files);
 
     /* manifest.json 也留一份：`r106-pkg ui` 要靠它知道这个包声明了哪些菜单 */
     {
@@ -892,10 +920,12 @@ static int cmd_remove(const char *id)
     /* 安装时把 uninstall.sh 留在了 <root>/<id>/uninstall.sh */
     snprintf(hook, sizeof(hook), "%s/%s/uninstall.sh", C.root, id);
     if (file_exists(hook)) {
-        char cmd[1536];
+        char cmd[2048];
         printf("执行 uninstall.sh…\n");
-        snprintf(cmd, sizeof(cmd), "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_DEST='%s' sh '%s' 2>&1",
-                 id, json_str(e, "ver", ""), C.root, C.repo, C.dest, hook);
+        snprintf(cmd, sizeof(cmd),
+                 "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_REPO_BACKUP='%s' "
+                 "PKG_DEST='%s' sh '%s' 2>&1",
+                 id, json_str(e, "ver", ""), C.root, C.repo, C.backup, C.dest, hook);
         if (system(cmd) != 0) ERR("uninstall.sh 返回非 0");
     }
 

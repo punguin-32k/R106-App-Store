@@ -100,7 +100,9 @@ uninstall.sh       可选，卸载前执行（安装时会被留在 <root>/<id>/
 2. **解压到临时目录**：先看 manifest，确认 id / arch 对得上
 3. **备份将被覆盖的文件**：`<root>/backup/<id>/<ver>/...`
 4. **铺 payload**：`payload/**` → 目标路径
-5. **跑 install.sh**：带 `PKG_ID / PKG_VER / PKG_ROOT` 环境变量
+5. **跑 install.sh**：带 `PKG_ID / PKG_VER / PKG_ROOT / PKG_REPO / PKG_REPO_BACKUP / PKG_DEST` 环境变量；
+   脚本返回非 0 视为安装失败：回滚已铺的 payload（有备份的还原、新增的删掉），不记入
+   `installed.json`，job 标 `fail`
 6. **记账**：`<root>/installed.json` 记住版本和文件清单，卸载时按清单删
 7. **进度**：全程往 `<root>/job` 写一份 key=value（id/ver/phase/done/total/pid/ts/msg），
    phase 依次是 resolve → download → verify → extract → install(n/N) → script → done|fail；

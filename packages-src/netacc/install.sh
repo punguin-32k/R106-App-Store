@@ -1,12 +1,14 @@
 #!/bin/sh
 # 网络加速 安装脚本（r106-pkg 调用）
-#   PKG_REPO  商店仓库地址（vendor/ 就在它下面）
-#   PKG_DEST  安装根（默认 /）
+#   PKG_REPO        商店仓库主地址（vendor/ 就在它下面）
+#   PKG_REPO_BACKUP 备用源地址（主源拉不动时换它）
+#   PKG_DEST        安装根（默认 /）
 set -e
 # ★ accelctl 的 BASE 是 /mnt/userdata/netacc（不是 /mnt/data/netacc —— 这俩是不同目录！）
 BASE=/mnt/userdata/netacc
 DEST="${PKG_DEST:-/}"
 REPO="${PKG_REPO:-https://raw.githubusercontent.com/punguin-32k/R106-App-Store/main}"
+BACKUP="${PKG_REPO_BACKUP:-}"
 
 echo "[netacc] 准备目录 $BASE"
 mkdir -p "$BASE"
@@ -15,10 +17,11 @@ mkdir -p "$BASE"
 get_vendor() {
     f=$1
     [ -s "$BASE/$f" ] && { echo "[netacc] $f 已存在，跳过"; return 0; }
-    for base in "$REPO" "${PKG_REPO_MIRROR:-}"; do
+    for base in "$REPO" "$BACKUP"; do
         [ -n "$base" ] || continue
         echo "[netacc] 下载 $f ← $base/vendor/$f"
-        if curl -fsSL -m 300 -o "$BASE/$f.part" "$base/vendor/$f"; then
+        if curl -fsSL -m 300 --connect-timeout 10 --speed-limit 2048 --speed-time 30 \
+                -o "$BASE/$f.part" "$base/vendor/$f"; then
             mv -f "$BASE/$f.part" "$BASE/$f"
             return 0
         fi

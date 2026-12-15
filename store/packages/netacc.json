@@ -7,8 +7,18 @@
   "category": "network",
   "arch": "aarch64",
   "homepage": "",
-  "latest": "1.0.0",
+  "latest": "1.0.1",
   "versions": [
+    {
+      "ver": "1.0.1",
+      "date": "2026-12-15",
+      "size": 24110,
+      "sha256": "192c69e0bc6b178e437acc7a7f6e8570400b6967155b65add8339988edbbc3f4",
+      "path": "packages/netacc/netacc-1.0.1.zip",
+      "notes": "install.sh 支持备用源下载 vendor + curl 连接超时/低速放弃；安装脚本失败会回滚并报错",
+      "channel": "stable",
+      "requires": []
+    },
     {
       "ver": "1.0.0",
       "date": "2026-12-13",
@@ -19,5 +29,5 @@
       "channel": "stable"
     }
   ],
-  "updated": "2026-12-13"
+  "updated": "2026-12-15"
 }

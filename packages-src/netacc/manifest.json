@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "netacc",
-  "ver": "1.0.0",
+  "ver": "1.0.1",
   "name": "网络加速",
   "arch": "aarch64",
   "category": "network",
