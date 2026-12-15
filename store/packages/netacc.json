@@ -7,8 +7,18 @@
   "category": "network",
   "arch": "aarch64",
   "homepage": "",
-  "latest": "1.1.0",
+  "latest": "1.2.0",
   "versions": [
+    {
+      "ver": "1.2.0",
+      "date": "2026-12-15",
+      "size": 261692,
+      "sha256": "83d58cab28c6d5e08d56496ecc4defc86d2b97c940c06cf03af6f53b9b3acb3f",
+      "path": "packages/netacc/netacc-1.2.0.zip",
+      "notes": "后端迁到 /mnt/data（不再占 system 分区）；订阅名/URL 参数安全转义",
+      "channel": "stable",
+      "requires": []
+    },
     {
       "ver": "1.1.0",
       "date": "2026-12-15",

@@ -768,8 +768,9 @@ static int do_install(const char *spec, int force, int dry, int depth)
                 ssize_t r = readlink(src, tgt, sizeof(tgt) - 1);
                 if (r > 0) { tgt[r] = 0; unlink(dst); symlink(tgt, dst); }
             } else if (copy_file(src, dst, (lstat(src, &fst) == 0) ? (fst.st_mode & 07777) : 0) != 0) {
-                ERR("写文件失败（空间不足？）");
+                ERR("写文件失败（空间不足？），回滚已铺的文件");
                 job_write("fail", 0, 0, "写文件失败（空间不足？）");
+                rollback_files(&files, backup, C.dest);
                 sl_free(&files); json_free(man); json_free(st); goto out_d;
             }
         }
@@ -989,6 +990,24 @@ static int cmd_remove(const char *id)
     return 0;
 }
 
+/* 已安装记录里的文件是否都还在（★ P040：只刷 system_webui 不清 userdata 时，
+   installed.json 还在，但 / 和 /m_webui 已经被刷回出厂 —— "幽灵已安装"）。
+   全部存在才算健康；缺任何一个都视为失效（应重装恢复）。 */
+static int state_entry_alive(jval *e)
+{
+    jval *files = json_get(e, "files"), *f;
+
+    if (!files || files->t != J_ARR) return 1;      /* 老记录没 files 字段：不判 */
+    for (f = files->child; f; f = f->next) {
+        char p[PATHL];
+
+        if (f->t != J_STR || !f->s[0]) continue;
+        snprintf(p, sizeof(p), "%s/%s", C.dest, f->s);
+        if (access(p, F_OK) != 0) return 0;
+    }
+    return 1;
+}
+
 /* ------------------------------------------------------------------ 命令：status */
 
 static int cmd_status(void)
@@ -1012,8 +1031,14 @@ static int cmd_status(void)
     for (p = pkg_array(root); p; p = p->next) {
         const char *id = json_str(p, "id", "");
         jval *e = state_entry(st, id);
-        const char *inst = e ? json_str(e, "ver", "") : "";
-        int has_update = (e && inst[0] && ver_cmp(json_str(p, "latest", ""), inst) > 0);
+        const char *inst = "";
+        int ghost = 0, has_update;
+
+        if (e && json_str(e, "ver", "")[0]) {
+            if (state_entry_alive(e)) inst = json_str(e, "ver", "");
+            else ghost = 1;              /* 记录在但文件没了：当未安装，页面提示重装 */
+        }
+        has_update = (inst[0] && ver_cmp(json_str(p, "latest", ""), inst) > 0);
         {
             /* 依赖列表也带上，页面要显示"依赖：xxx" */
             char deps[512] = "";
@@ -1029,9 +1054,9 @@ static int cmd_status(void)
                 }
             }
             printf("%s{\"id\":\"%s\",\"name\":\"%s\",\"latest\":\"%s\",\"installed\":\"%s\","
-                   "\"update\":%d,\"size\":%.0f,\"category\":\"%s\",\"requires\":[%s]}",
+                   "\"update\":%d,\"ghost\":%d,\"size\":%.0f,\"category\":\"%s\",\"requires\":[%s]}",
                    first ? "" : ",", id, json_str(p, "name", ""),
-                   json_str(p, "latest", ""), inst, has_update ? 1 : 0,
+                   json_str(p, "latest", ""), inst, has_update ? 1 : 0, ghost,
                    json_num(p, "size", 0), json_str(p, "category", ""), deps);
         }
         first = 0;
@@ -1063,6 +1088,7 @@ static int cmd_ui(void)
         char mf[PATHL], *t;
         jval *man, *ui, *menu;
 
+        if (!state_entry_alive(e)) continue;     /* 文件已丢失的幽灵安装不出菜单 */
         snprintf(mf, sizeof(mf), "%s/%s/manifest.json", C.root, e->key);
         t = slurp(mf, NULL);
         if (!t) continue;
@@ -1099,6 +1125,7 @@ static int cmd_ui(void)
         char mf[PATHL], *t;
         jval *man, *ui, *styles;
 
+        if (!state_entry_alive(e)) continue;     /* 同上：失效安装的样式也不注入 */
         snprintf(mf, sizeof(mf), "%s/%s/manifest.json", C.root, e->key);
         t = slurp(mf, NULL);
         if (!t) continue;

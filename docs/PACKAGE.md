@@ -181,15 +181,19 @@ $ r106-pkg ui
 
 ```json
 {
-  "backend": "/usr/libexec/r106/wallpaper",
+  "backend": "/mnt/data/pkgstore/ext/wallpaper",
   "ui": { "styles": ["style.css"] }
 }
 ```
 
 | 字段 | 说明 |
 |---|---|
-`backend` | 可执行文件绝对路径（放在 `payload/usr/libexec/r106/` 下，安装时保留 755）|
-`ui.styles` | 需要动态注入到后台页面的全局样式表（相对路径，前端拼成 `/do/ext/<pkg>/<path>`）|
+`backend` | 可执行文件绝对路径（放在 `payload/mnt/data/pkgstore/ext/` 下，安装时保留 755）|
+`ui.styles` | 需要动态注入到后台页面的全局样式表（相对路径，前端拼成 `/do/ext/<pkg>/<path>`；后台 + 登录页都会注入）|
+
+> **放哪儿**：`/`（system）是 37MB 的 UBIFS，固件本身就占了 95%，只剩 1.8MB 左右；
+> 大文件/可执行后端请放 `payload/mnt/data/...`（userdata，30MB），页面放 `m_webui/` 即可。
+> 空间检测 `/do/sysinfo` 会同时报 `/`、`/m_webui`、`/mnt/data` 三个分区。
 
 ### 网关调用约定（v510ctl `/do/ext/<pkg>/<path>[?query]`）
 

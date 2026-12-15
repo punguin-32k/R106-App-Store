@@ -7,8 +7,18 @@
   "category": "ui",
   "arch": "aarch64",
   "homepage": "",
-  "latest": "1.1.0",
+  "latest": "1.2.0",
   "versions": [
+    {
+      "ver": "1.2.0",
+      "date": "2026-12-15",
+      "size": 271388,
+      "sha256": "17cb67253d1e0342012205bad338458f994d391c6cc237c8b52b029df85d1439",
+      "path": "packages/wallpaper/wallpaper-1.2.0.zip",
+      "notes": "后端迁到 /mnt/data（不再占 system 分区）；配合 P040 固件可作用于登录页",
+      "channel": "stable",
+      "requires": []
+    },
     {
       "ver": "1.1.0",
       "date": "2026-12-15",

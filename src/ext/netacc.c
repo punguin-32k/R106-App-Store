@@ -91,21 +91,64 @@ static void run_json(const char *cmd)
     fputs(t, stdout);
 }
 
+/* ★ P040：cmd 自身带单引号（accelctl 参数），塞进 sh -c '...' 前必须把 ' 转义成 '\''，
+   否则外层提前闭合：命令被改写，且 URL/名称里的 shell 元字符会被执行。 */
 static void spawn_bg(const char *cmd, const char *logp)
 {
-    char c[1600];
+    char e[2400], c[2800];
+    const char *p;
+    int i = 0;
 
+    for (p = cmd; *p && i < (int)sizeof(e) - 5; p++) {
+        if (*p == '\'') { memcpy(e + i, "'\\''", 4); i += 4; }
+        else e[i++] = *p;
+    }
+    e[i] = 0;
     snprintf(c, sizeof(c),
-             "setsid sh -c '%s >> %s 2>&1' </dev/null >/dev/null 2>&1 &", cmd, logp);
+             "setsid sh -c '%s >> %s 2>&1' </dev/null >/dev/null 2>&1 &", e, logp);
     if (system(c) != 0) { /* 忽略 */ }
+}
+
+/* ---- 拼 shell 命令前的参数校验（★ P040：防订阅名/URL 注入） ---- */
+static int accel_digits(const char *s)
+{
+    if (!s || !s[0]) return 0;
+    for (; *s; s++) if (*s < '0' || *s > '9') return 0;
+    return 1;
+}
+
+/* s → shell 单引号串（内部 ' 写成 '\''）；含控制字符/放不下返回 -1 */
+static int accel_shq(char *out, int cap, const char *s)
+{
+    int o = 0;
+    unsigned char c;
+
+    if (!s) s = "";
+    if (o + 1 >= cap) return -1;
+    out[o++] = '\'';
+    for (; (c = (unsigned char)*s); s++) {
+        if (c < 0x20 || c == 0x7f) return -1;
+        if (c == '\'') {
+            if (o + 4 >= cap) return -1;
+            memcpy(out + o, "'\\''", 4);
+            o += 4;
+        } else {
+            if (o + 1 >= cap) return -1;
+            out[o++] = (char)c;
+        }
+    }
+    if (o + 1 >= cap) return -1;
+    out[o++] = '\'';
+    out[o] = 0;
+    return o;
 }
 
 int main(void)
 {
     const char *method = getenv("EXT_METHOD");
     const char *path = getenv("EXT_PATH");
-    char act[32] = "", v1[768], v2[256], mode[16], si[16];
-    char cmd[1536];
+    char act[32] = "", mode[16], si[16];
+    char cmd[2688];
 
     if (!method) method = "GET";
     if (!path) path = "";
@@ -127,7 +170,7 @@ int main(void)
         if (!strcmp(method, "POST")) {
             si[0] = 0;
             json_get(body, "i", si, sizeof(si));
-            if (!si[0]) { fputs("{\"retcode\":1,\"msg\":\"need i\"}", stdout); return 0; }
+            if (!accel_digits(si)) { fputs("{\"retcode\":1,\"msg\":\"bad i\"}", stdout); return 0; }
             snprintf(cmd, sizeof(cmd), "%s setnode '%s' 2>&1", ACCELCTL, si);
             run_json(cmd);
             return 0;
@@ -143,11 +186,17 @@ int main(void)
         if (!act[0]) { fputs("{\"retcode\":1,\"msg\":\"need action\"}", stdout); return 0; }
 
         if (!strcmp(act, "add")) {
-            char url[768] = "", name[128] = "";
+            char url[512] = "", name[128] = "", qu[2048], qn[512];
             json_get(body, "url", url, sizeof(url));
             json_get(body, "name", name, sizeof(name));
             if (!url[0]) { fputs("{\"retcode\":1,\"msg\":\"need url\"}", stdout); return 0; }
-            snprintf(cmd, sizeof(cmd), "%s subadd \"%s\" '%s'", ACCELCTL, url, name);
+            if (strlen(url) > 400) { fputs("{\"retcode\":1,\"msg\":\"URL 太长\"}", stdout); return 0; }
+            if (strlen(name) > 96) { fputs("{\"retcode\":1,\"msg\":\"名称太长\"}", stdout); return 0; }
+            if (accel_shq(qu, sizeof(qu), url) < 0 || accel_shq(qn, sizeof(qn), name) < 0) {
+                fputs("{\"retcode\":1,\"msg\":\"参数含非法字符\"}", stdout);
+                return 0;
+            }
+            snprintf(cmd, sizeof(cmd), "%s subadd %s %s", ACCELCTL, qu, qn);
             spawn_bg(cmd, "/var/volatile/accelsub.log");
             fputs("{\"retcode\":0,\"msg\":\"ok\"}", stdout);
             return 0;
@@ -155,19 +204,25 @@ int main(void)
         if (!strcmp(act, "del") || !strcmp(act, "switch")) {
             si[0] = 0;
             json_get(body, "id", si, sizeof(si));
-            if (!si[0]) { fputs("{\"retcode\":1,\"msg\":\"need id\"}", stdout); return 0; }
+            if (!accel_digits(si)) { fputs("{\"retcode\":1,\"msg\":\"bad id\"}", stdout); return 0; }
             snprintf(cmd, sizeof(cmd), "%s %s '%s' 2>&1", ACCELCTL,
                      !strcmp(act, "del") ? "subdel" : "subswitch", si);
             run_json(cmd);
             return 0;
         }
         if (!strcmp(act, "rename")) {
-            char nm[128] = "";
+            char nm[128] = "", qn[512];
             si[0] = 0;
             json_get(body, "id", si, sizeof(si));
             json_get(body, "name", nm, sizeof(nm));
-            if (!si[0]) { fputs("{\"retcode\":1,\"msg\":\"need id\"}", stdout); return 0; }
-            snprintf(cmd, sizeof(cmd), "%s subrename '%s' '%s' 2>&1", ACCELCTL, si, nm);
+            if (!accel_digits(si)) { fputs("{\"retcode\":1,\"msg\":\"bad id\"}", stdout); return 0; }
+            if (!nm[0]) { fputs("{\"retcode\":1,\"msg\":\"need name\"}", stdout); return 0; }
+            if (strlen(nm) > 96) { fputs("{\"retcode\":1,\"msg\":\"名称太长\"}", stdout); return 0; }
+            if (accel_shq(qn, sizeof(qn), nm) < 0) {
+                fputs("{\"retcode\":1,\"msg\":\"参数含非法字符\"}", stdout);
+                return 0;
+            }
+            snprintf(cmd, sizeof(cmd), "%s subrename '%s' %s 2>&1", ACCELCTL, si, qn);
             run_json(cmd);
             return 0;
         }
@@ -219,6 +274,7 @@ int main(void)
         if (!strcmp(act, "setlat")) {
             char iv[16] = "";
             json_get(body, "interval", iv, sizeof(iv));
+            if (!accel_digits(iv)) { fputs("{\"retcode\":1,\"msg\":\"bad interval\"}", stdout); return 0; }
             snprintf(cmd, sizeof(cmd), "%s setlat '%s' 2>&1", ACCELCTL, iv);
             run_json(cmd);
             return 0;
@@ -227,7 +283,6 @@ int main(void)
         return 0;
     }
 
-    (void)v1; (void)v2;
     fputs("{\"retcode\":404,\"msg\":\"no such netacc endpoint\"}", stdout);
     return 0;
 }

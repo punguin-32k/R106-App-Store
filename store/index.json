@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-15T07:03:56Z",
+  "generated": "2026-12-15T08:00:35Z",
   "count": 2,
   "packages": [
     {
@@ -9,12 +9,12 @@
       "summary": "sing-box TCP 分流：订阅管理 / 节点切换 / 延迟测速 / 全局与规则模式",
       "category": "network",
       "arch": "aarch64",
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "updated": "2026-12-15",
-      "size": 260888,
-      "path": "packages/netacc/netacc-1.1.0.zip",
+      "size": 261692,
+      "path": "packages/netacc/netacc-1.2.0.zip",
       "requires": [],
-      "versions": 3
+      "versions": 4
     },
     {
       "id": "wallpaper",
@@ -22,12 +22,12 @@
       "summary": "给后台和登录页铺一张背景图：上传/删除、渐变主题色、三档半透明跟随",
       "category": "ui",
       "arch": "aarch64",
-      "latest": "1.1.0",
+      "latest": "1.2.0",
       "updated": "2026-12-15",
-      "size": 271218,
-      "path": "packages/wallpaper/wallpaper-1.1.0.zip",
+      "size": 271388,
+      "path": "packages/wallpaper/wallpaper-1.2.0.zip",
       "requires": [],
-      "versions": 2
+      "versions": 3
     }
   ]
 }

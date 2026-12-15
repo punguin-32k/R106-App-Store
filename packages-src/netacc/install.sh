@@ -41,6 +41,12 @@ if [ -s "$BASE/chnroute.txt.gz" ] && [ ! -s "$BASE/chnroute.txt" ]; then
 fi
 
 chmod 755 "$DEST/usr/bin/accelctl" 2>/dev/null || true
+chmod 755 "$DEST/mnt/data/pkgstore/ext/netacc" 2>/dev/null || true
+
+# ★ P040：旧版后端放在 /usr/libexec/r106（system 分区紧张），1.2.0 起迁到 userdata；
+#   升级时把旧文件删掉，把 system 分区的空间还回去。
+rm -f "$DEST/usr/libexec/r106/netacc" 2>/dev/null || true
+rmdir "$DEST/usr/libexec/r106" 2>/dev/null || true
 
 # ---- 开机自启（只有第一次装才建）----
 if [ ! -f /etc/init.d/netacc ]; then
