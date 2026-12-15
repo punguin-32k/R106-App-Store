@@ -102,6 +102,11 @@ uninstall.sh       可选，卸载前执行（安装时会被留在 <root>/<id>/
 4. **铺 payload**：`payload/**` → 目标路径
 5. **跑 install.sh**：带 `PKG_ID / PKG_VER / PKG_ROOT` 环境变量
 6. **记账**：`<root>/installed.json` 记住版本和文件清单，卸载时按清单删
+7. **进度**：全程往 `<root>/job` 写一份 key=value（id/ver/phase/done/total/pid/ts/msg），
+   phase 依次是 resolve → download → verify → extract → install(n/N) → script → done|fail；
+   固件的 `/do/pkg/job` 读它并按 `pid` 判断进程是否还活着 —— 页面刷新后靠它把安装
+   弹窗和进度条接回来。下载的 curl 带连接超时(10s)与低速放弃(30s < 2KB/s)，主站不通
+   会很快切到备用源，不会一直卡在 0%。
 
 这样"装了一半失败"不会把设备搞成半死：文件都在备份里，`installed.json`
 只在最后一步才写入。

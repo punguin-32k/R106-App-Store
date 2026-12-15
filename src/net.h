@@ -17,4 +17,8 @@ int net_download(const char *url, const char *token, const char *hostname,
 /* 取最近一次 curl 的 stderr，便于报错 */
 void net_last_error(char *out, int cap);
 
+/* ★ 2026-12-15：下载进度回调。cb(done) 每 interval_ms 一次，done=目标文件当前大小。
+   传 NULL 关闭。net_download 下载期间有效。 */
+void net_set_download_progress(void (*cb)(long done), int interval_ms);
+
 #endif

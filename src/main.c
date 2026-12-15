@@ -67,6 +67,33 @@ static void join(char *out, size_t cap, const char *a, const char *b)
     else                         snprintf(out, cap, "%s/%s", a, b);
 }
 
+/* ------------------------------------------------------------------ 任务进度
+ * ★ 2026-12-15：安装过程要给页面看进度，也为了刷新页面后能"接着看"。
+ *   每个 package 操作往 <root>/job 写一份 key=value，进程活着就一直更新；
+ *   网页读它拿到 id/ver/phase/done/total/pct，ctl 用 pid 判断还在不在跑。
+ *
+ *   phase: download → verify → extract → install(n/N) → script → done | fail
+ */
+static char g_job_id[64], g_job_ver[64];
+static long g_job_total;
+
+static void job_write(const char *phase, long done, long total, const char *msg)
+{
+    char p[PATHL], buf[640];
+    if (!C.root[0]) return;
+    snprintf(p, sizeof(p), "%s/job", C.root);
+    snprintf(buf, sizeof(buf),
+             "id=%s\nver=%s\nphase=%s\ndone=%ld\ntotal=%ld\npid=%d\nts=%ld\nmsg=%s\n",
+             g_job_id, g_job_ver, phase ? phase : "", done, total,
+             (int)getpid(), (long)time(NULL), msg ? msg : "");
+    write_file_atomic(p, buf, (long)strlen(buf));
+}
+
+static void job_dl_progress(long done)
+{
+    job_write("download", done, g_job_total, "");
+}
+
 /* 递归建目录（mkdir_p 在 util.c 里只有一级，这里补全路径） */
 static void mkdirs(const char *path)
 {
@@ -590,8 +617,21 @@ static int do_install(const char *spec, int force, int dry, int depth)
 
     if (!id[0]) { ERR("用法：install <id>[@ver]"); return 1; }
 
+    /* ★ 2026-12-15：一进来就打 resolve。
+       load_detail() 可能要去网上拉详情（慢网络下十几秒），这期间页面已经
+       开始轮询 /do/pkg/job 了 —— 要是此刻还没写 job，页面只能看到上一次
+       安装留下的 done，会误判"安装完成"把弹窗关掉。 */
+    snprintf(g_job_id, sizeof(g_job_id), "%s", id);
+    snprintf(g_job_ver, sizeof(g_job_ver), "%s", ver);
+    g_job_total = 0;
+    if (!dry) job_write("resolve", 0, 0, "");
+
     d = load_detail(id, 0);   /* ★ 装的时候强制拉最新详情：缓存里的 sha256 可能已经过期 */
-    if (!d) { ERR("没有这个包：%s", id); return 1; }
+    if (!d) {
+        ERR("没有这个包：%s", id);
+        if (!dry) job_write("fail", 0, 0, "没有这个包，或拉取索引失败");
+        return 1;
+    }
 
     v = pick_version(d, ver);
     if (!v) { ERR("%s 没有版本 %s", id, ver[0] ? ver : json_str(d, "latest", "?")); goto out_d; }
@@ -627,10 +667,24 @@ static int do_install(const char *spec, int force, int dry, int depth)
     join(tmp, sizeof(tmp), C.root, "tmp");
     mkdirs(tmp);
     snprintf(zip, sizeof(zip), "%s/%s-%s.zip", tmp, id, json_str(v, "ver", ""));
-    if (fetch_file(rel, sha, zip) != 0) { ERR("下载失败"); json_free(st); goto out_d; }
+    snprintf(g_job_id, sizeof(g_job_id), "%s", id);
+    snprintf(g_job_ver, sizeof(g_job_ver), "%s", json_str(v, "ver", ""));
+    g_job_total = (long)json_num(v, "size", 0);
+    job_write("download", 0, g_job_total, "");
+    net_set_download_progress(job_dl_progress, 300);
+    if (fetch_file(rel, sha, zip) != 0) {
+        net_set_download_progress(NULL, 0);
+        ERR("下载失败");
+        job_write("fail", 0, 0, "下载失败");
+        json_free(st);
+        goto out_d;
+    }
+    net_set_download_progress(NULL, 0);
+    job_write("verify", g_job_total, g_job_total, "");
     printf("  校验通过\n");
 
     /* 2) 解压 */
+    job_write("extract", 0, 0, "");
     snprintf(stage, sizeof(stage), "%s/%s-stage", tmp, id);
     {
         char cmd[PATHL * 3];
@@ -678,10 +732,24 @@ static int do_install(const char *spec, int force, int dry, int depth)
             }
         }
 
-        if (copy_tree(payload, C.dest) != 0) {
-            ERR("写文件失败（空间不足？）");
-            sl_free(&files); json_free(man); json_free(st); goto out_d;
+        /* ★ 按文件铺，顺带报进度（install n/N） */
+        for (i = 0; i < files.n; i++) {
+            char src[PATHL], dst[PATHL];
+            struct stat fst;
+            job_write("install", i, files.n, "");
+            snprintf(src, sizeof(src), "%s/%s", payload, files.v[i]);
+            snprintf(dst, sizeof(dst), "%s/%s", C.dest, files.v[i]);
+            if (lstat(src, &fst) == 0 && S_ISLNK(fst.st_mode)) {
+                char tgt[PATHL];
+                ssize_t r = readlink(src, tgt, sizeof(tgt) - 1);
+                if (r > 0) { tgt[r] = 0; unlink(dst); symlink(tgt, dst); }
+            } else if (copy_file(src, dst, (lstat(src, &fst) == 0) ? (fst.st_mode & 07777) : 0) != 0) {
+                ERR("写文件失败（空间不足？）");
+                job_write("fail", 0, 0, "写文件失败（空间不足？）");
+                sl_free(&files); json_free(man); json_free(st); goto out_d;
+            }
         }
+        job_write("install", files.n, files.n, "");
         printf("  文件已就位（%d 个）\n", files.n);
 
         /* 记录到状态里，供 remove 用。
@@ -738,6 +806,7 @@ static int do_install(const char *spec, int force, int dry, int depth)
     }
 
     /* 5) 跑安装脚本 */
+    job_write("script", 0, 0, "");
     {
         char hook[PATHL];
         join(hook, sizeof(hook), stage, "install.sh");
@@ -778,6 +847,7 @@ static int do_install(const char *spec, int force, int dry, int depth)
     }
 
     printf("完成：%s %s\n", id, json_str(v, "ver", ""));
+    job_write("done", 0, 0, "");
     rc = 0;
 
     /* 清理 */
@@ -788,6 +858,16 @@ static int do_install(const char *spec, int force, int dry, int depth)
     }
 
 out_d:
+    if (rc != 0) {
+        /* 走到这里说明中途失败；前面各分支可能已经写过更具体的 msg，
+           只在还没写成 fail 时补一条兜底的 */
+        char jp[PATHL], *cur = NULL;
+        snprintf(jp, sizeof(jp), "%s/job", C.root);
+        cur = slurp(jp, NULL);
+        if (!cur || !strstr(cur, "phase=fail"))
+            job_write("fail", 0, 0, "安装失败");
+        free(cur);
+    }
     json_free(d);
     return rc;
 }
