@@ -137,6 +137,15 @@ def main():
     data = open(a.out, "rb").read()
     sha = hashlib.sha256(data).hexdigest()
     size = len(data)
+    # 安装时另外下载的 vendor 组件（如 sing-box.gz）：包体 size 只是 zip，
+    # total_size = zip + 这些组件，供页面显示真实"大小"；下载/校验/进度一律仍用 zip 的 size。
+    extra_size = 0
+    for d in (man.get("extra_downloads") or []):
+        try:
+            extra_size += int(d.get("size") or 0)
+        except Exception:
+            pass
+    total_size = size + extra_size
 
     rel = os.path.relpath(os.path.abspath(a.out),
                           os.path.abspath(os.path.join(a.index, "..")))
@@ -168,6 +177,7 @@ def main():
         "ver": ver,
         "date": a.date or today(),
         "size": size,
+        "total_size": total_size,
         "sha256": sha,
         "path": rel,
         "notes": a.notes,
@@ -193,6 +203,7 @@ def main():
         "latest": meta["latest"],
         "updated": meta["updated"],
         "size": size,
+        "total_size": total_size,
         "path": rel,
         "requires": reqs,
         "versions": len(meta["versions"]),

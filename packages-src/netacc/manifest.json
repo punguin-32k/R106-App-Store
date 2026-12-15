@@ -19,5 +19,15 @@
         "order": 40
       }
     ]
-  }
+  },
+  "extra_downloads": [
+    {
+      "path": "vendor/sing-box.gz",
+      "size": 7889608
+    },
+    {
+      "path": "vendor/chnroute.txt.gz",
+      "size": 13615
+    }
+  ]
 }

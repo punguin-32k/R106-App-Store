@@ -17,7 +17,8 @@
       "path": "packages/netacc/netacc-1.2.0.zip",
       "notes": "后端迁到 /mnt/data（不再占 system 分区）；订阅名/URL 参数安全转义",
       "channel": "stable",
-      "requires": []
+      "requires": [],
+      "total_size": 8164915
     },
     {
       "ver": "1.1.0",
@@ -27,7 +28,8 @@
       "path": "packages/netacc/netacc-1.1.0.zip",
       "notes": "后端 /do/ext/netacc CGI 适配器进包；accelctl 仍为包内脚本",
       "channel": "stable",
-      "requires": []
+      "requires": [],
+      "total_size": 8164111
     },
     {
       "ver": "1.0.1",
@@ -37,7 +39,8 @@
       "path": "packages/netacc/netacc-1.0.1.zip",
       "notes": "install.sh 支持备用源下载 vendor + curl 连接超时/低速放弃；安装脚本失败会回滚并报错",
       "channel": "stable",
-      "requires": []
+      "requires": [],
+      "total_size": 7927333
     },
     {
       "ver": "1.0.0",
@@ -46,7 +49,8 @@
       "sha256": "8d9c049e1c57ce05d5ff6fe0f1cafd387333cf6632c459e9af55f669e0e0fa7f",
       "path": "packages/netacc/netacc-1.0.0.zip",
       "notes": "修：init 脚本后台化(不卡启动)、自动测速循环、install.sh 路径对齐",
-      "channel": "stable"
+      "channel": "stable",
+      "total_size": 7927249
     }
   ],
   "updated": "2026-12-15"

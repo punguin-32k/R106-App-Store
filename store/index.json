@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "generated": "2026-12-15T08:00:35Z",
+  "generated": "2026-12-15T11:20:00Z",
   "count": 2,
   "packages": [
     {
@@ -14,7 +14,8 @@
       "size": 261692,
       "path": "packages/netacc/netacc-1.2.0.zip",
       "requires": [],
-      "versions": 4
+      "versions": 4,
+      "total_size": 8164915
     },
     {
       "id": "wallpaper",

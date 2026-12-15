@@ -450,10 +450,12 @@ static void collect_files(const char *base, const char *sub, strlist *l)
 
 static void print_row(jval *p)
 {
+    double sz = json_num(p, "total_size", 0);
+    if (sz <= 0) sz = json_num(p, "size", 0);
     printf("%-14s %-10s %-8s %9.0f  %s\n",
            json_str(p, "id", "?"), json_str(p, "latest", "-"),
            json_str(p, "category", "-"),
-           json_num(p, "size", 0),
+           sz,
            json_str(p, "name", ""));
 }
 
@@ -524,9 +526,13 @@ static int cmd_info(const char *id)
     printf("  versions:\n");
     vs = json_get(d, "versions");
     for (jval *v = (vs && vs->t == J_ARR) ? vs->child : NULL; v; v = v->next) {
-        printf("    %-14s %-11s %9.0f  %s\n",
-               json_str(v, "ver", "?"), json_str(v, "date", ""),
-               json_num(v, "size", 0), json_str(v, "notes", ""));
+        {
+            double vsz = json_num(v, "total_size", 0);
+            if (vsz <= 0) vsz = json_num(v, "size", 0);
+            printf("    %-14s %-11s %9.0f  %s\n",
+                   json_str(v, "ver", "?"), json_str(v, "date", ""),
+                   vsz, json_str(v, "notes", ""));
+        }
     }
     json_free(d);
     return 0;
@@ -1054,10 +1060,12 @@ static int cmd_status(void)
                 }
             }
             printf("%s{\"id\":\"%s\",\"name\":\"%s\",\"latest\":\"%s\",\"installed\":\"%s\","
-                   "\"update\":%d,\"ghost\":%d,\"size\":%.0f,\"category\":\"%s\",\"requires\":[%s]}",
+                   "\"update\":%d,\"ghost\":%d,\"size\":%.0f,\"total_size\":%.0f,"
+                   "\"category\":\"%s\",\"requires\":[%s]}",
                    first ? "" : ",", id, json_str(p, "name", ""),
                    json_str(p, "latest", ""), inst, has_update ? 1 : 0, ghost,
-                   json_num(p, "size", 0), json_str(p, "category", ""), deps);
+                   json_num(p, "size", 0), json_num(p, "total_size", 0),
+                   json_str(p, "category", ""), deps);
         }
         first = 0;
     }
