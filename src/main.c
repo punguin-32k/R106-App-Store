@@ -57,6 +57,13 @@ typedef struct {
 
 static cfg_t C;
 
+/* ★ 2026-12-15：最近一次成功取到元数据的源（主 / 备）。
+   原来 fetch_file() 和 install.sh 的 PKG_REPO 永远先给主站：
+   主站超时、索引/详情已从备用源拿到，下载 zip 却又绕回主站（实测卡 10s
+   超时 + 2.7KB/s）。现在记下实际用了哪个源，后面的包体和安装脚本补下
+   组件都优先走同一个源，失败再换另一个。 */
+static char g_src[512];
+
 /* ------------------------------------------------------------------ 小工具 */
 
 static void join(char *out, size_t cap, const char *a, const char *b)
@@ -65,6 +72,56 @@ static void join(char *out, size_t cap, const char *a, const char *b)
     if (!b || !b[0]) { snprintf(out, cap, "%s", a); return; }
     if (a[strlen(a) - 1] == '/') snprintf(out, cap, "%s%s", a, b);
     else                         snprintf(out, cap, "%s/%s", a, b);
+}
+
+/* 按"上次成功的源优先"给出候选源（去重，最多 2 个），返回个数 */
+static int src_bases(const char **out, int max)
+{
+    int n = 0;
+
+    if (g_src[0] && C.backup[0] && !strcmp(g_src, C.backup)) {
+        if (n < max) out[n++] = C.backup;
+        if (n < max && C.repo[0] && strcmp(C.repo, C.backup)) out[n++] = C.repo;
+    } else {
+        if (n < max && C.repo[0]) out[n++] = C.repo;
+        if (n < max && C.backup[0] && strcmp(C.backup, C.repo)) out[n++] = C.backup;
+    }
+    return n;
+}
+
+/* 给 install.sh / uninstall.sh 的 PKG_REPO / PKG_REPO_BACKUP：
+   上次成功的源放 PKG_REPO（脚本里就是先试它），另一个放 BACKUP */
+static void hook_repos(const char **first, const char **second)
+{
+    if (g_src[0] && C.backup[0] && !strcmp(g_src, C.backup)) {
+        *first = C.backup;
+        *second = C.repo;
+    } else {
+        *first = C.repo;
+        *second = C.backup;
+    }
+    if (*first && *second && !strcmp(*first, *second)) *second = "";
+}
+
+/* JSON 里的 path 正常是相对路径（packages/netacc/netacc-1.2.0.zip）。
+   如果某个源返回了写死的绝对地址（例如 https://raw.githubusercontent.com/
+   .../packages/...），把命中的主/备源前缀剥掉改回相对路径，后面仍按
+   "上次成功的源优先"拼装；不属于主/备源的绝对地址则原样返回。 */
+static const char *rel_path(const char *rel, char *buf, size_t cap)
+{
+    const char *bases[2];
+    int n, i;
+
+    if (!rel || (strncmp(rel, "http://", 7) && strncmp(rel, "https://", 8))) return rel ? rel : "";
+    n = src_bases(bases, 2);
+    for (i = 0; i < n; i++) {
+        size_t l = strlen(bases[i]);
+        if (!strncmp(rel, bases[i], l) && rel[l] == '/') {
+            snprintf(buf, cap, "%s", rel + l + 1);
+            return buf;
+        }
+    }
+    return rel;
 }
 
 /* ------------------------------------------------------------------ 任务进度
@@ -261,49 +318,64 @@ static void cache_dir(char *out, size_t cap)
 
 /* ------------------------------------------------------------------ 取远端 */
 
-/* 先主站后备用；成功返回 malloc 的文本 */
+/* 取元数据：按上次成功的源优先，失败自动换另一个；成功返回 malloc 的文本 */
 static char *fetch(const char *rel)
 {
+    const char *bases[2];
     char url[1024], err[256] = "";
     char *t;
+    int n = src_bases(bases, 2), i;
 
-    join(url, sizeof(url), C.repo, rel);
-    LOG("取 %s", url);
-    t = net_get_text(url, C.token[0] ? C.token : NULL, NULL);
-    if (t) return t;
-
-    net_last_error(err, sizeof(err));
-    ERR("主站失败：%s", err[0] ? err : "无响应");
-
-    if (C.backup[0]) {
-        join(url, sizeof(url), C.backup, rel);
-        LOG("改用备用：%s", url);
+    for (i = 0; i < n; i++) {
+        int is_bak = (bases[i] == C.backup);
+        join(url, sizeof(url), bases[i], rel);
+        if (i == 0) LOG("取 %s", url);
+        else        LOG("改用%s：%s", is_bak ? "备用" : "主站", url);
         t = net_get_text(url, C.token[0] ? C.token : NULL, NULL);
-        if (t) return t;
+        if (t) {
+            snprintf(g_src, sizeof(g_src), "%s", bases[i]);
+            return t;
+        }
         net_last_error(err, sizeof(err));
-        ERR("备用也失败：%s", err[0] ? err : "无响应");
+        ERR("%s%s：%s", is_bak ? "备用" : "主站", (n > 1 && i + 1 == n) ? "也失败" : "失败",
+            err[0] ? err : "无响应");
     }
     return NULL;
 }
 
-/* 下载包体到 outfile，成功返回 0 */
-static int fetch_file(const char *rel, const char *sha, const char *outfile)
+/* 下载包体到 outfile，成功返回 0。
+   ★ 元数据从备用源拿的，这里也必须先试备用源（以前固定先主站，绕一圈又回主站）。 */
+static int fetch_file(const char *rel0, const char *sha, const char *outfile)
 {
-    char url[1024], err[256] = "";
-    int rc;
+    const char *bases[2];
+    char relbuf[PATHL], url[1024], err[256] = "";
+    const char *rel = rel_path(rel0, relbuf, sizeof(relbuf));
+    int n, i;
 
-    join(url, sizeof(url), C.repo, rel);
-    LOG("下载 %s", url);
-    rc = net_download(url, C.token[0] ? C.token : NULL, NULL, outfile, sha, err, sizeof(err));
-    if (rc == 0) return 0;
-    ERR("主站下载失败：%s", err[0] ? err : "未知");
-
-    if (C.backup[0]) {
-        join(url, sizeof(url), C.backup, rel);
-        LOG("改用备用：%s", url);
-        rc = net_download(url, C.token[0] ? C.token : NULL, NULL, outfile, sha, err, sizeof(err));
+    /* 非主/备源的外部绝对地址：直接下载，不拼源 */
+    if (!strncmp(rel, "http://", 7) || !strncmp(rel, "https://", 8)) {
+        int rc;
+        LOG("下载 %s", rel);
+        rc = net_download(rel, C.token[0] ? C.token : NULL, NULL, outfile, sha, err, sizeof(err));
         if (rc == 0) return 0;
-        ERR("备用下载失败：%s", err[0] ? err : "未知");
+        ERR("下载失败：%s", err[0] ? err : "未知");
+        return -1;
+    }
+
+    n = src_bases(bases, 2);
+    for (i = 0; i < n; i++) {
+        int is_bak = (bases[i] == C.backup);
+        int rc;
+        join(url, sizeof(url), bases[i], rel);
+        if (i == 0) LOG("下载 %s", url);
+        else        LOG("改用%s下载：%s", is_bak ? "备用" : "主站", url);
+        rc = net_download(url, C.token[0] ? C.token : NULL, NULL, outfile, sha, err, sizeof(err));
+        if (rc == 0) {
+            snprintf(g_src, sizeof(g_src), "%s", bases[i]);
+            return 0;
+        }
+        ERR("%s%s：%s", is_bak ? "备用下载" : "主站下载", (n > 1 && i + 1 == n) ? "也失败" : "失败",
+            err[0] ? err : "未知");
     }
     return -1;
 }
@@ -791,11 +863,14 @@ static int do_install(const char *spec, int force, int dry, int depth)
         join(hook, sizeof(hook), stage, "install.sh");
         if (file_exists(hook)) {
             char cmd[2048];
+            const char *hr, *hb;
             printf("  执行 install.sh…\n");
+            /* ★ 元数据从备用源拿的，install.sh 里补下大文件（vendor/）也先走备用 */
+            hook_repos(&hr, &hb);
             snprintf(cmd, sizeof(cmd),
                      "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_REPO_BACKUP='%s' "
                      "PKG_DEST='%s' sh '%s' 2>&1",
-                     id, json_str(v, "ver", ""), C.root, C.repo, C.backup, C.dest, hook);
+                     id, json_str(v, "ver", ""), C.root, hr, hb, C.dest, hook);
             if (system(cmd) != 0) {
                 ERR("install.sh 返回非 0，安装失败，回滚已铺的文件");
                 job_write("fail", 0, 0, "安装脚本执行失败（install.sh）");
@@ -928,11 +1003,13 @@ static int cmd_remove(const char *id)
     snprintf(hook, sizeof(hook), "%s/%s/uninstall.sh", C.root, id);
     if (file_exists(hook)) {
         char cmd[2048];
+        const char *hr, *hb;
         printf("执行 uninstall.sh…\n");
+        hook_repos(&hr, &hb);
         snprintf(cmd, sizeof(cmd),
                  "PKG_ID='%s' PKG_VER='%s' PKG_ROOT='%s' PKG_REPO='%s' PKG_REPO_BACKUP='%s' "
                  "PKG_DEST='%s' sh '%s' 2>&1",
-                 id, json_str(e, "ver", ""), C.root, C.repo, C.backup, C.dest, hook);
+                 id, json_str(e, "ver", ""), C.root, hr, hb, C.dest, hook);
         if (system(cmd) != 0) ERR("uninstall.sh 返回非 0");
     }
 
