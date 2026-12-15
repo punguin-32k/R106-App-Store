@@ -1,0 +1,24 @@
+{
+  "schema": 1,
+  "id": "wallpaper",
+  "name": "网页背景",
+  "summary": "给后台和登录页铺一张背景图：上传/删除、渐变主题色、三档半透明跟随",
+  "description": "给后台和登录页铺一张背景图：上传/删除、渐变主题色、三档半透明跟随",
+  "category": "ui",
+  "arch": "aarch64",
+  "homepage": "",
+  "latest": "1.0.0",
+  "versions": [
+    {
+      "ver": "1.0.0",
+      "date": "2026-12-15",
+      "size": 5504,
+      "sha256": "7acfd597442d6919ae5df243ed33ac452985e426dab6e47243be5f81b768e918",
+      "path": "packages/wallpaper/wallpaper-1.0.0.zip",
+      "notes": "首个版本",
+      "channel": "stable",
+      "requires": []
+    }
+  ],
+  "updated": "2026-12-15"
+}

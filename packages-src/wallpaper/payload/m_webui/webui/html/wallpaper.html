@@ -1,0 +1,62 @@
+<div class="content-box" id="content_right">
+    <div class="main-content">
+        <div id="wbWrap" class="wb-wrap">
+            <div class="wb-head">
+                <span class="wb-title" id="wbTitle"></span>
+                <span class="wb-hint" id="wbHint"></span>
+            </div>
+
+            <div class="wb-card">
+                <div class="wb-prev" id="wbPrevBox">
+                    <img id="wbPrev" alt="" style="display:none"/>
+                    <span class="wb-ph" id="wbPh"></span>
+                    <span class="wb-badge" id="wbBadge"></span>
+                </div>
+                <div class="wb-side">
+                    <div class="wb-ops">
+                        <input type="file" accept="image/*" id="wbFile" style="display:none"
+                               onchange="wbUpload(this)"/>
+                        <input type="button" class="common-btn wb-btn" id="wbPick"
+                               onclick="wbPick()"/>
+                        <input type="button" class="common-btn wb-btn wb-btn-weak" id="wbDel"
+                               onclick="wbDelete()"/>
+                    </div>
+                    <div class="wb-msg" id="wbMsg"></div>
+                    <div class="wb-note" id="wbNote"></div>
+                </div>
+            </div>
+
+            <div class="wb-theme">
+                <div class="wb-theme-h" id="wbThemeH"></div>
+                <div class="wb-row">
+                    <span class="wb-row-k" id="wbLeftK"></span>
+                    <input type="range" id="wbLeft" min="0" max="100" step="1"
+                           oninput="wbSlide()" onchange="wbSaveTheme()"/>
+                    <span class="wb-row-v" id="wbLeftVal"></span>
+                </div>
+                <div class="wb-row">
+                    <span class="wb-row-k" id="wbRightK"></span>
+                    <input type="range" id="wbRight" min="0" max="100" step="1"
+                           oninput="wbSlide()" onchange="wbSaveTheme()"/>
+                    <span class="wb-row-v" id="wbRightVal"></span>
+                </div>
+                <div class="wb-note" id="wbThemeNote"></div>
+            </div>
+
+            <div class="wb-theme">
+                <div class="wb-theme-h" id="wbOptH"></div>
+                <label class="wb-opt"><input type="checkbox" id="wbGlass" onchange="wbSaveOpts()"/>
+                    <span id="wbGlassK"></span></label>
+                <label class="wb-opt"><input type="checkbox" id="wbMenu" onchange="wbSaveOpts()"/>
+                    <span id="wbMenuK"></span></label>
+                <label class="wb-opt"><input type="checkbox" id="wbTop" onchange="wbSaveOpts()"/>
+                    <span id="wbTopK"></span></label>
+                <div class="wb-note" id="wbOptNote"></div>
+            </div>
+        </div>
+    </div>
+    <script type="text/javascript" src="../js/wallpaper.js?v=1.1"></script>
+    <script>
+        initWbPage();
+    </script>
+</div>

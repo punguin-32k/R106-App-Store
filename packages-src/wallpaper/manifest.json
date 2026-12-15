@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "wallpaper",
+  "ver": "1.0.0",
+  "name": "网页背景",
+  "arch": "aarch64",
+  "category": "ui",
+  "description": "给后台和登录页铺一张背景图：上传/删除、渐变主题色、三档半透明跟随",
+  "requires": [],
+  "ui": {
+    "menu": [
+      {
+        "id": "wallpaper",
+        "group": "software",
+        "label": "网页背景",
+        "label_en": "Wallpaper",
+        "icon": "wallpaper",
+        "page": "wallpaper.html",
+        "order": 50
+      }
+    ]
+  }
+}
