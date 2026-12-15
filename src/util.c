@@ -11,14 +11,44 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 
+static FILE *g_logf = NULL;
+static char g_logpath[512];
+
+void log_set_file(const char *path, int trunc)
+{
+    if (g_logf) { fclose(g_logf); g_logf = NULL; }
+    g_logpath[0] = 0;
+    if (!path || !path[0]) return;
+    snprintf(g_logpath, sizeof(g_logpath), "%s", path);
+    g_logf = fopen(path, trunc ? "w" : "a");
+    if (!g_logf) { g_logpath[0] = 0; return; }
+    /* 别让子进程（curl）继承这个 fd */
+    fcntl(fileno(g_logf), F_SETFD, FD_CLOEXEC);
+}
+
+const char *log_file_path(void)
+{
+    return g_logpath;
+}
+
+static void log_emit(FILE *out, const char *fmt, va_list ap)
+{
+    char msg[2048];
+
+    vsnprintf(msg, sizeof(msg), fmt, ap);
+    fprintf(out, "[pkg] %s\n", msg);
+    fflush(out);
+    if (g_logf) {
+        fprintf(g_logf, "[pkg] %s\n", msg);
+        fflush(g_logf);
+    }
+}
+
 void logf_(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    fputs("[pkg] ", stdout);
-    vprintf(fmt, ap);
-    putchar('\n');
-    fflush(stdout);
+    log_emit(stdout, fmt, ap);
     va_end(ap);
 }
 
@@ -26,10 +56,7 @@ void errf_(const char *fmt, ...)
 {
     va_list ap;
     va_start(ap, fmt);
-    fputs("[pkg] ", stderr);
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-    fflush(stderr);
+    log_emit(stderr, fmt, ap);
     va_end(ap);
 }
 

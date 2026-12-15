@@ -620,10 +620,17 @@ static int do_install(const char *spec, int force, int dry, int depth)
     /* ★ 2026-12-15：一进来就打 resolve。
        load_detail() 可能要去网上拉详情（慢网络下十几秒），这期间页面已经
        开始轮询 /do/pkg/job 了 —— 要是此刻还没写 job，页面只能看到上一次
-       安装留下的 done，会误判"安装完成"把弹窗关掉。 */
+       安装留下的 done，会误判"安装完成"把弹窗关掉。
+       ★ P037：日志镜像到 <root>/job.log（每次安装清空），页面弹窗实时显示
+       —— LOG()/ERR() 和 curl 自己的 stderr（含下载进度条）都写到这里。 */
     snprintf(g_job_id, sizeof(g_job_id), "%s", id);
     snprintf(g_job_ver, sizeof(g_job_ver), "%s", ver);
     g_job_total = 0;
+    if (!dry && depth == 0) {
+        char jlp[PATHL];
+        snprintf(jlp, sizeof(jlp), "%s/job.log", C.root);
+        log_set_file(jlp, 1);
+    }
     if (!dry) job_write("resolve", 0, 0, "");
 
     d = load_detail(id, 0);   /* ★ 装的时候强制拉最新详情：缓存里的 sha256 可能已经过期 */
