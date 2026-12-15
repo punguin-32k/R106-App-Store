@@ -7,8 +7,18 @@
   "category": "network",
   "arch": "aarch64",
   "homepage": "",
-  "latest": "1.0.1",
+  "latest": "1.1.0",
   "versions": [
+    {
+      "ver": "1.1.0",
+      "date": "2026-12-15",
+      "size": 260888,
+      "sha256": "59d9710ca2ef046736dfe8f7f91048b2b3580b6410405c86ed16042458b29c3e",
+      "path": "packages/netacc/netacc-1.1.0.zip",
+      "notes": "后端 /do/ext/netacc CGI 适配器进包；accelctl 仍为包内脚本",
+      "channel": "stable",
+      "requires": []
+    },
     {
       "ver": "1.0.1",
       "date": "2026-12-15",

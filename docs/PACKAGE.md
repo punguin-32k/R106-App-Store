@@ -171,3 +171,36 @@ $ r106-pkg ui
 4. 包里删了页面但菜单还在时，前端要能优雅降级（提示"页面缺失，请重装"）
 
 > 这一层是"前端自适应"的全部秘密：**包声明 UI，壳负责渲染**。
+
+---
+
+## 8. 插件后端（backend CGI）与全局样式
+
+固件不内置任何插件业务。包可以自带一个后端可执行文件，由固件通用网关
+`/do/ext/<pkg>/<path>` 按 CGI 风格调用：
+
+```json
+{
+  "backend": "/usr/libexec/r106/wallpaper",
+  "ui": { "styles": ["style.css"] }
+}
+```
+
+| 字段 | 说明 |
+|---|---|
+`backend` | 可执行文件绝对路径（放在 `payload/usr/libexec/r106/` 下，安装时保留 755）|
+`ui.styles` | 需要动态注入到后台页面的全局样式表（相对路径，前端拼成 `/do/ext/<pkg>/<path>`）|
+
+### 网关调用约定（v510ctl `/do/ext/<pkg>/<path>[?query]`）
+
+- 环境变量：`EXT_METHOD` `EXT_PKG` `EXT_PATH` `EXT_QUERY` `EXT_BODY_FILE`
+  `EXT_CONTENT_LENGTH` `PKG_ROOT` `PKG_DEST`
+- 请求 body 流式落到 `/tmp/r106_ext_body`，路径在 `EXT_BODY_FILE`（≤8MB）
+- 程序 stdout：默认整段当 JSON；首行是 `Content-Type: xxx` 时按 CGI 头
+  （头与体之间空一行）解析，用于 CSS 等非 JSON 响应
+- 超时 30 秒、输出上限 64KB；stderr 最近一次写到 `/var/volatile/ext_err.log`
+- 路径解析：manifest 在 `<root>/<id>/manifest.json`，缺 `backend` 返回
+  `{"retcode":404,"msg":"package has no backend"}`
+
+前端把接口写成 `/do/ext/<pkg>/...` 即可，固件与包彻底解耦；示例见
+`src/ext/wallpaper.c`、`src/ext/netacc.c`（`src/ext/Makefile` 里 `make CROSS=...` 编译）。

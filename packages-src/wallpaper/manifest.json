@@ -1,12 +1,13 @@
 {
   "schema": 1,
   "id": "wallpaper",
-  "ver": "1.0.0",
+  "ver": "1.1.0",
   "name": "网页背景",
   "arch": "aarch64",
   "category": "ui",
   "description": "给后台和登录页铺一张背景图：上传/删除、渐变主题色、三档半透明跟随",
   "requires": [],
+  "backend": "/usr/libexec/r106/wallpaper",
   "ui": {
     "menu": [
       {
@@ -18,6 +19,9 @@
         "page": "wallpaper.html",
         "order": 50
       }
+    ],
+    "styles": [
+      "style.css"
     ]
   }
 }

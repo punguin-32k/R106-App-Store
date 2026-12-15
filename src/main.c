@@ -1091,6 +1091,33 @@ static int cmd_ui(void)
         }
         json_free(man);
     }
+    /* ★ P039：插件声明的全局样式表（manifest.ui.styles: ["style.css"]），
+       前端 common.js 会按 /do/ext/<pkg>/<path> 动态注入 <link>。 */
+    printf("],\"styles\":[");
+    first = 1;
+    for (e = inst ? inst->child : NULL; e; e = e->next) {
+        char mf[PATHL], *t;
+        jval *man, *ui, *styles;
+
+        snprintf(mf, sizeof(mf), "%s/%s/manifest.json", C.root, e->key);
+        t = slurp(mf, NULL);
+        if (!t) continue;
+        man = json_parse(t);
+        free(t);
+        if (!man) continue;
+        ui = json_get(man, "ui");
+        styles = ui ? json_get(ui, "styles") : NULL;
+        if (styles && styles->t == J_ARR) {
+            jval *s;
+            for (s = styles->child; s; s = s->next) {
+                if (s->t != J_STR || !s->s[0]) continue;
+                printf("%s{\"pkg\":\"%s\",\"ver\":\"%s\",\"path\":\"%s\"}",
+                       first ? "" : ",", e->key, json_str(e, "ver", ""), s->s);
+                first = 0;
+            }
+        }
+        json_free(man);
+    }
     printf("]}\n");
     json_free(st);
     return 0;

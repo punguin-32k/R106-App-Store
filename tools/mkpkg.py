@@ -78,6 +78,7 @@ def mode_for(rel, st):
         return st.st_mode & 0o7777
     low = rel.lower()
     if ("/bin/" in "/" + low) or ("/sbin/" in "/" + low) or ("/init.d/" in "/" + low) \
+            or ("/libexec/" in "/" + low) \
             or low.endswith(".sh") or low.endswith(".run"):
         return 0o755
     return 0o644

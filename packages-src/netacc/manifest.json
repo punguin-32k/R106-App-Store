@@ -1,11 +1,12 @@
 {
   "schema": 1,
   "id": "netacc",
-  "ver": "1.0.1",
+  "ver": "1.1.0",
   "name": "网络加速",
   "arch": "aarch64",
   "category": "network",
   "description": "sing-box TCP 分流：订阅管理 / 节点切换 / 延迟测速 / 全局与规则模式",
+  "backend": "/usr/libexec/r106/netacc",
   "ui": {
     "menu": [
       {

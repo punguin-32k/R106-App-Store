@@ -7,8 +7,18 @@
   "category": "ui",
   "arch": "aarch64",
   "homepage": "",
-  "latest": "1.0.0",
+  "latest": "1.1.0",
   "versions": [
+    {
+      "ver": "1.1.0",
+      "date": "2026-12-15",
+      "size": 271218,
+      "sha256": "d4a6468fa75f5ec9a1a88045c0fc06f9099bc0fa87bbe337923f5b1d5618a2c5",
+      "path": "packages/wallpaper/wallpaper-1.1.0.zip",
+      "notes": "后端 webbg/webtheme/style.css 迁入包内 CGI（/do/ext/wallpaper）；样式改为 manifest 声明动态注入",
+      "channel": "stable",
+      "requires": []
+    },
     {
       "ver": "1.0.0",
       "date": "2026-12-15",

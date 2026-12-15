@@ -435,7 +435,7 @@ function acLatAutoNext() {
     acSetLatAuto(AC_LAT_STEPS[(i + 1) % AC_LAT_STEPS.length]);
 }
 function acGetLat() {
-    $.ajax({ url: "/do/acclat", type: "GET", dataType: "json", cache: false, timeout: 15000,
+    $.ajax({ url: "/do/ext/netacc/acclat", type: "GET", dataType: "json", cache: false, timeout: 15000,
         success: function (o) {
             var was = g_acLatTesting;
             g_acLatTesting = (o && (o.testing === 1 || o.testing === true)) ? 1 : 0;
@@ -462,7 +462,7 @@ function acLatStart() {
 
     g_acLatTesting = 1;
     acLatBtnState();
-    acPost("/do/accel", { action: "latency" }, 15000).then(
+    acPost("/do/ext/netacc/accel", { action: "latency" }, 15000).then(
         function () { acLatBtnState(); acLatSchedule(); },
         function (m) {
             g_acLatTesting = 0; acLatBtnState();
@@ -473,7 +473,7 @@ function acLatStart() {
 
 function acSetLatAuto(v) {
     var iv = Number(v) || 0;
-    acPost("/do/accel", { action: "setlat", interval: iv }, 15000).then(
+    acPost("/do/ext/netacc/accel", { action: "setlat", interval: iv }, 15000).then(
         function () { g_acLatInterval = iv; acLatAutoState(); },
         function (m) { acLatAutoState(); showResultDialog(common_result, m || acL().fail, failed_icon); }
     );
@@ -541,7 +541,7 @@ function acRenderDetail() {
 function acRefreshAll() {
     g_acPendSub = 0; g_acPendNode = 0; g_acHint = "";
     $("#acStat").text(acL().loading);
-    $.ajax({ url:"/do/accelinfo", type:"GET", dataType:"json", cache:false, timeout:30000,
+    $.ajax({ url:"/do/ext/netacc/accelinfo", type:"GET", dataType:"json", cache:false, timeout:30000,
         success:function(o){
             g_acInfo = (o && o.retcode === 0) ? o : null;
             acRenderSubs(); acRenderNodes(); acRenderDetail();
@@ -551,7 +551,7 @@ function acRefreshAll() {
     });
 }
 function acGetStatus() {
-    $.ajax({ url:"/do/accel", type:"GET", dataType:"json", cache:false, timeout:20000,
+    $.ajax({ url:"/do/ext/netacc/accel", type:"GET", dataType:"json", cache:false, timeout:20000,
         success:function(o){ g_acStatus = o; acRenderStatus(); },
         error:function(){ g_acStatus = null; $("#acStat").text(acL().fail); }
     });
@@ -563,7 +563,7 @@ function acSetMode(m) {
     g_acBusy = 1;
     $("#acModeGlobal,#acModeRule").data("busy", 1);
     showWaitingDialog(common_waiting, L.modeSwitching);
-    acPost("/do/accel", { action:"setmode", mode:m }, 120000).then(
+    acPost("/do/ext/netacc/accel", { action:"setmode", mode:m }, 120000).then(
         function(){
             closeDialog(); g_acBusy = 0;
             $("#acModeGlobal,#acModeRule").data("busy", 0);
@@ -582,7 +582,7 @@ function acSetMode(m) {
 function acSetAuto(on) {
     var L = acL();
     var want = on ? 1 : 0;
-    acPost("/do/accel", { action:"setauto", autostart:want }, 20000).then(
+    acPost("/do/ext/netacc/accel", { action:"setauto", autostart:want }, 20000).then(
         function(){ g_acAuto = want; },
         function(msg){
             $("#acAutoSw").prop("checked", !!g_acAuto);
@@ -606,7 +606,7 @@ function acEditSubName(id) {
         done = true;
         var v = $.trim(inp.val());
         if (!save || !v || v === old) { acRenderSubs(); return; }
-        acPost("/do/accelsub", { action: "rename", id: id, name: v }, 15000).then(
+        acPost("/do/ext/netacc/accelsub", { action: "rename", id: id, name: v }, 15000).then(
             function () {
                 var info = g_acInfo;
                 if (info && info.subs) {
@@ -672,7 +672,7 @@ function acAddSub() {
     g_acBusy = 1;
     $("#acSubAdd").prop("disabled", true);
     showWaitingDialog(common_waiting, L.waitadd);
-    acPost("/do/accelsub", { action:"add", url:url, name:name }, 120000).then(
+    acPost("/do/ext/netacc/accelsub", { action:"add", url:url, name:name }, 120000).then(
         function(o){
             closeDialog();
             g_acBusy = 0;
@@ -700,7 +700,7 @@ function acAddSub() {
 }
 
 function acRefreshAllKeep(pendSub, hint) {
-    $.ajax({ url:"/do/accelinfo", type:"GET", dataType:"json", cache:false, timeout:30000,
+    $.ajax({ url:"/do/ext/netacc/accelinfo", type:"GET", dataType:"json", cache:false, timeout:30000,
         success:function(o){
             g_acInfo = (o && o.retcode === 0) ? o : null;
             g_acPendSub = pendSub; g_acPendNode = 0; g_acHint = hint || "";
@@ -724,7 +724,7 @@ function acDelSub(id) {
         closeDialog();
         g_acBusy = 1;
         showWaitingDialog(common_waiting, common_waiting);
-        acPost("/do/accelsub", { action:"del", id:Number(id) }, 30000).then(
+        acPost("/do/ext/netacc/accelsub", { action:"del", id:Number(id) }, 30000).then(
             function(){ closeDialog(); g_acBusy = 0; acRefreshAll();
                         showResultDialog(common_result, common_success, success_icon); },
             function(m){ closeDialog(); g_acBusy = 0; acRefreshAll();
@@ -763,16 +763,16 @@ function acApply() {
     showWaitingDialog(common_waiting, common_waiting);
     var chain = $.Deferred().resolve();
     if (autoChg) {
-        chain = chain.then(function(){ return acPost("/do/accel", {action:"setauto", autostart:autoWant}, 20000); });
+        chain = chain.then(function(){ return acPost("/do/ext/netacc/accel", {action:"setauto", autostart:autoWant}, 20000); });
     }
     if (pendSub) {
-        chain = chain.then(function(){ return acPost("/do/accelsub", {action:"switch", id:pendSub}, 60000); });
+        chain = chain.then(function(){ return acPost("/do/ext/netacc/accelsub", {action:"switch", id:pendSub}, 60000); });
     }
     if (pendNode) {
-        chain = chain.then(function(){ return acPost("/do/accelinfo", {i:pendNode}, 90000); });
+        chain = chain.then(function(){ return acPost("/do/ext/netacc/accelinfo", {i:pendNode}, 90000); });
     }
     if (power) {
-        chain = chain.then(function(){ return acPost("/do/accel", {action: wantOn ? "start" : "stop"}, 60000); });
+        chain = chain.then(function(){ return acPost("/do/ext/netacc/accel", {action: wantOn ? "start" : "stop"}, 60000); });
     }
     chain.then(
         function(){
