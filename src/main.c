@@ -716,7 +716,7 @@ static int do_install(const char *spec, int force, int dry, int depth)
 
     /* ★ 2026-12-15：一进来就打 resolve。
        load_detail() 可能要去网上拉详情（慢网络下十几秒），这期间页面已经
-       开始轮询 /do/pkg/job 了 —— 要是此刻还没写 job，页面只能看到上一次
+       开始轮询 /action/api/pkg/job 了 —— 要是此刻还没写 job，页面只能看到上一次
        安装留下的 done，会误判"安装完成"把弹窗关掉。
        ★ P037：日志镜像到 <root>/job.log（每次安装清空），页面弹窗实时显示
        —— LOG()/ERR() 和 curl 自己的 stderr（含下载进度条）都写到这里。 */
@@ -1203,7 +1203,7 @@ static int cmd_ui(void)
         json_free(man);
     }
     /* ★ P039：插件声明的全局样式表（manifest.ui.styles: ["style.css"]），
-       前端 common.js 会按 /do/ext/<pkg>/<path> 动态注入 <link>。 */
+       前端 common.js 会按 /action/api/ext/<pkg>/<path> 动态注入 <link>。 */
     printf("],\"styles\":[");
     first = 1;
     for (e = inst ? inst->child : NULL; e; e = e->next) {

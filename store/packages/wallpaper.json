@@ -7,8 +7,19 @@
   "category": "ui",
   "arch": "aarch64",
   "homepage": "",
-  "latest": "1.2.0",
+  "latest": "1.2.1",
   "versions": [
+    {
+      "ver": "1.2.1",
+      "date": "2026-12-16",
+      "size": 271392,
+      "total_size": 271392,
+      "sha256": "bea9e3552f7773e1fe4f4a16eeb70d955ebc2c2100eb400184e01efbd0929ede",
+      "path": "packages/wallpaper/wallpaper-1.2.1.zip",
+      "notes": "适配固件接口调整",
+      "channel": "stable",
+      "requires": []
+    },
     {
       "ver": "1.2.0",
       "date": "2026-12-15",
@@ -40,5 +51,5 @@
       "requires": []
     }
   ],
-  "updated": "2026-12-15"
+  "updated": "2026-12-16"
 }

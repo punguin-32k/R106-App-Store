@@ -43,7 +43,7 @@ function wbSlide(){
 }
 
 function wbRefresh(){
-    fetch(V510AUX + "/do/ext/wallpaper/webbg", {cache: "no-store"})
+    fetch(V510AUX + "/action/api/ext/wallpaper/webbg", {cache: "no-store"})
       .then(function(r){ return r.json(); })
       .then(function(res){
           var img = document.getElementById("wbPrev");
@@ -87,7 +87,7 @@ function wbSaveTheme(){
     var l = document.getElementById("wbLeft").value;
     var r = document.getElementById("wbRight").value;
     wbMsg("保存中…");
-    fetch(V510AUX + "/do/ext/wallpaper/webtheme", {
+    fetch(V510AUX + "/action/api/ext/wallpaper/webtheme", {
         method: "POST",
         headers: {"Content-Type": "application/x-www-form-urlencoded"},
         body: "left=" + encodeURIComponent(l) + "&right=" + encodeURIComponent(r)
@@ -99,7 +99,7 @@ function wbSaveTheme(){
             wbMsg("主题色已保存");
 
             var ln = document.querySelector('link[data-pkg="wallpaper"]');
-            if (ln) ln.href = "/do/ext/wallpaper/style.css?t=" + Date.now();
+            if (ln) ln.href = "/action/api/ext/wallpaper/style.css?t=" + Date.now();
             setTimeout(function(){ wbMsg(""); }, 2000);
         } else {
             wbMsg((res && res.msg) ? ("保存失败：" + res.msg) : "保存失败", 1);
@@ -114,7 +114,7 @@ function wbSaveOpts(){
     var l = document.getElementById("wbLeft");
     var r = document.getElementById("wbRight");
     wbMsg("保存中…");
-    fetch(V510AUX + "/do/ext/wallpaper/webtheme", {
+    fetch(V510AUX + "/action/api/ext/wallpaper/webtheme", {
         method: "POST",
         headers: {"Content-Type": "application/x-www-form-urlencoded"},
         body: "left=" + encodeURIComponent(l ? l.value : 62) +
@@ -126,7 +126,7 @@ function wbSaveOpts(){
         if (res && res.retcode === 0){
             wbMsg("显示选项已保存");
             var ln = document.querySelector('link[data-pkg="wallpaper"]');
-            if (ln) ln.href = "/do/ext/wallpaper/style.css?t=" + Date.now();
+            if (ln) ln.href = "/action/api/ext/wallpaper/style.css?t=" + Date.now();
             setTimeout(function(){ wbMsg(""); }, 2000);
         } else {
             wbMsg((res && res.msg) ? ("保存失败：" + res.msg) : "保存失败", 1);
@@ -160,7 +160,7 @@ function wbUpload(input){
         cv.toBlob(function (blob){
             if (!blob){ wbMsg("转码失败，换一张试试", 1); input.value = ""; return; }
             wbMsg("上传中 " + Math.max(1, Math.round(blob.size / 1024)) + " KB…");
-            fetch(V510AUX + "/do/ext/wallpaper/webbg", {
+            fetch(V510AUX + "/action/api/ext/wallpaper/webbg", {
                 method: "POST",
                 headers: {"Content-Type": "application/x-www-form-urlencoded"},
                 body: blob
@@ -188,7 +188,7 @@ function wbUpload(input){
 
 function wbDelete(){
     if (!window.confirm("恢复默认背景？\n这张图会被删掉，登录页和后台回到原来的蓝色渐变。")) return;
-    fetch(V510AUX + "/do/ext/wallpaper/webbg?delete=1", {method: "POST"})
+    fetch(V510AUX + "/action/api/ext/wallpaper/webbg?delete=1", {method: "POST"})
       .then(function(r){ return r.json(); })
       .then(function(res){
           if (res && res.retcode === 0){

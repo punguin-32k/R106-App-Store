@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "id": "wallpaper",
-  "ver": "1.2.0",
+  "ver": "1.2.1",
   "name": "网页背景",
   "arch": "aarch64",
   "category": "ui",

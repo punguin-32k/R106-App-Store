@@ -7,8 +7,19 @@
   "category": "network",
   "arch": "aarch64",
   "homepage": "",
-  "latest": "1.2.0",
+  "latest": "1.2.1",
   "versions": [
+    {
+      "ver": "1.2.1",
+      "date": "2026-12-16",
+      "size": 261777,
+      "total_size": 8165000,
+      "sha256": "b4cfb99ca9591aae6e968fbac887d1d3357e577d157e10b253eb325b68110883",
+      "path": "packages/netacc/netacc-1.2.1.zip",
+      "notes": "适配固件接口调整",
+      "channel": "stable",
+      "requires": []
+    },
     {
       "ver": "1.2.0",
       "date": "2026-12-15",
@@ -53,5 +64,5 @@
       "total_size": 7927249
     }
   ],
-  "updated": "2026-12-15"
+  "updated": "2026-12-16"
 }

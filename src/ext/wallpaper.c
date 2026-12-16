@@ -1,6 +1,6 @@
-/* wallpaper CGI —— 网页背景插件后端（挂在固件通用网关 /do/ext/wallpaper/... 下）
+/* wallpaper CGI —— 网页背景插件后端（挂在固件通用网关 /action/api/ext/wallpaper/... 下）
  *
- * 由 v510ctl 的 /do/ext 网关 fork+exec，请求信息走环境变量：
+ * 由 v510ctl 的 /action/api/ext 网关 fork+exec，请求信息走环境变量：
  *   EXT_METHOD        GET / POST
  *   EXT_PATH          /webbg | /webtheme | /style.css
  *   EXT_QUERY         delete=1 等

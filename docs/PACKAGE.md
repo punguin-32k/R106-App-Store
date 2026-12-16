@@ -165,7 +165,7 @@ $ r106-pkg ui
 
 ### 前端怎么用
 
-1. 页面加载时 `GET /do/pkg/ui`（固件里的 ctl 转发到 `r106-pkg ui`）
+1. 页面加载时 `GET /action/api/pkg/ui`（固件里的 ctl 转发到 `r106-pkg ui`）
 2. 按 `group` 把条目注入到对应分组的 `<ul>`
 3. 点菜单 → `settings.html#<id>` → 加载 `/html/<page>`
 4. 包里删了页面但菜单还在时，前端要能优雅降级（提示"页面缺失，请重装"）
@@ -177,7 +177,7 @@ $ r106-pkg ui
 ## 8. 插件后端（backend CGI）与全局样式
 
 固件不内置任何插件业务。包可以自带一个后端可执行文件，由固件通用网关
-`/do/ext/<pkg>/<path>` 按 CGI 风格调用：
+`/action/api/ext/<pkg>/<path>` 按 CGI 风格调用：
 
 ```json
 {
@@ -189,13 +189,13 @@ $ r106-pkg ui
 | 字段 | 说明 |
 |---|---|
 `backend` | 可执行文件绝对路径（放在 `payload/mnt/data/pkgstore/ext/` 下，安装时保留 755）|
-`ui.styles` | 需要动态注入到后台页面的全局样式表（相对路径，前端拼成 `/do/ext/<pkg>/<path>`；后台 + 登录页都会注入）|
+`ui.styles` | 需要动态注入到后台页面的全局样式表（相对路径，前端拼成 `/action/api/ext/<pkg>/<path>`；后台 + 登录页都会注入）|
 
 > **放哪儿**：`/`（system）是 37MB 的 UBIFS，固件本身就占了 95%，只剩 1.8MB 左右；
 > 大文件/可执行后端请放 `payload/mnt/data/...`（userdata，30MB），页面放 `m_webui/` 即可。
-> 空间检测 `/do/sysinfo` 会同时报 `/`、`/m_webui`、`/mnt/data` 三个分区。
+> 空间检测 `/action/api/sysinfo` 会同时报 `/`、`/m_webui`、`/mnt/data` 三个分区。
 
-### 网关调用约定（v510ctl `/do/ext/<pkg>/<path>[?query]`）
+### 网关调用约定（v510ctl `/action/api/ext/<pkg>/<path>[?query]`）
 
 - 环境变量：`EXT_METHOD` `EXT_PKG` `EXT_PATH` `EXT_QUERY` `EXT_BODY_FILE`
   `EXT_CONTENT_LENGTH` `PKG_ROOT` `PKG_DEST`
@@ -206,5 +206,5 @@ $ r106-pkg ui
 - 路径解析：manifest 在 `<root>/<id>/manifest.json`，缺 `backend` 返回
   `{"retcode":404,"msg":"package has no backend"}`
 
-前端把接口写成 `/do/ext/<pkg>/...` 即可，固件与包彻底解耦；示例见
+前端把接口写成 `/action/api/ext/<pkg>/...` 即可，固件与包彻底解耦；示例见
 `src/ext/wallpaper.c`、`src/ext/netacc.c`（`src/ext/Makefile` 里 `make CROSS=...` 编译）。

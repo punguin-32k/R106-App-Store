@@ -1,6 +1,6 @@
-/* netacc CGI —— 网络加速插件后端（挂在固件通用网关 /do/ext/netacc/... 下）
+/* netacc CGI —— 网络加速插件后端（挂在固件通用网关 /action/api/ext/netacc/... 下）
  *
- * 请求环境变量由 v510ctl /do/ext 网关提供：
+ * 请求环境变量由 v510ctl /action/api/ext 网关提供：
  *   EXT_METHOD  EXT_PATH  EXT_QUERY  EXT_BODY_FILE  EXT_CONTENT_LENGTH
  * 路径：
  *   /acclat     GET                      → accelctl latget
